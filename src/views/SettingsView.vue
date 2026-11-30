@@ -150,7 +150,7 @@ async function openData() {
             </select>
           </label>
         </div>
-        <label class="field-line">主测速地址<input v-model="form.downloadUrl" placeholder="https://speed.cloudflare.com/__down?bytes=104857600" /></label>
+        <label class="field-line">主测速地址<input v-model="form.downloadUrl" placeholder="https://speed.cloudflare.com/__down?bytes=99999999" /></label>
         <label class="field-line">备用测速地址<input v-model="form.backupDownloadUrl" placeholder="https://speed.cloudflare.com/__down?bytes=52428800" /></label>
         <label class="field-line">代理配置（可选）<input v-model="form.proxy" placeholder="http://127.0.0.1:7890" /></label>
         <p class="unit-note">速度单位：MB/s 表示每秒兆字节，1 MB/s ≈ 8 Mbps。CFData 界面同样写 MB/s，但源码按 MiB/s 计算；两者口径相差约 4.9%，不是速度偏慢的主要原因。</p>
@@ -280,6 +280,20 @@ async function openData() {
 .compare-note { color: #6d7c9b; font-size: 9px; }
 .settings-footer { display: flex; justify-content: space-between; padding: 2px 2px 0; color: #586682; font-size: 9px; }
 .settings-footer span { display: flex; align-items: center; gap: 5px; }
+
+html[data-theme="light"] .field-grid label,
+html[data-theme="light"] .field-line { color: #43526e; }
+html[data-theme="light"] .switch-item { color: #465672; }
+html[data-theme="light"] .switch-item strong { color: #223252; }
+html[data-theme="light"] .switch-item em { color: #5f6d87; }
+html[data-theme="light"] .unit-note { color: #5f6d87; }
+html[data-theme="light"] .settings-footer { color: #5f6d87; }
+html[data-theme="light"] .probe-row { color: #52617d; }
+html[data-theme="light"] .probe-name { color: #2c3b57; }
+html[data-theme="light"] .compare-note { color: #5f6d87; }
+html[data-theme="light"] .probe-list,
+html[data-theme="light"] .compare-result { background: rgba(79, 111, 232, 0.05); }
+html[data-theme="light"] .settings-lock { color: #8a5a12; background: rgba(245, 185, 69, 0.12); border-color: rgba(197, 139, 34, 0.28); }
 @media (max-width: 1310px) { .settings-grid { grid-template-columns: 1fr; } }
 
 @media (max-width: 1180px) {

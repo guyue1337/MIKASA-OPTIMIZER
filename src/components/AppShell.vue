@@ -178,6 +178,19 @@ html[data-theme="light"] .sakura-haze::before {
   min-height: 0;
 }
 
+/* macOS 小屏（如 13 英寸 1440x900 逻辑分辨率）窗口高度不足 860px 时，
+   允许总览页纵向滚动，避免底部内容被裁切。Windows 保持单屏契约。 */
+@media (max-height: 819px) {
+  html.platform-macos .content-scroll.overview-active {
+    display: block;
+    overflow-y: auto;
+  }
+
+  html.platform-macos .content-scroll.overview-active > .page {
+    min-height: auto;
+  }
+}
+
 .scan-lock-banner {
   position: sticky;
   top: 8px;

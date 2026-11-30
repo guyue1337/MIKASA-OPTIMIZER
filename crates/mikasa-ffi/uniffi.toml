@@ -1,0 +1,7 @@
+[bindings.kotlin]
+package_name = "com.mikasa.optimizer.core.generated"
+cdylib_name = "mikasa_ffi"
+# Android minSdk 26: java.lang.ref.Cleaner is API 33+. Use JNA's cleaner on
+# every API level instead of generating the Java cleaner path.
+android = true
+disable_java_cleaner = true

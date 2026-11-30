@@ -1,329 +1,370 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const REGION_ORDER: [&str; 7] = ["hk", "tw", "jp", "sg", "kr", "fr", "us"];
+pub use mikasa_core::region::{
+    colo_city, global_region_for_colo, group_for_region, node_display_name, region_colos,
+    region_flag, region_for_any_colo, region_for_colo, region_name, region_options, RegionInfo,
+    GLOBAL_REGION_ORDER, REGION_ORDER,
+};
 
-/// 首选地区之外的全球地区。顺序用于排名页“全球其他地区”分组展示。
-pub const GLOBAL_REGION_ORDER: [&str; 31] = [
-    "ca", "de", "gb", "au", "nl", "ch", "se", "fi", "no", "dk", "es", "it", "pl", "at", "cz",
-    "tr", "ae", "il", "za", "br", "ar", "cl", "co", "pe", "mx", "my", "th", "vn", "ph", "in",
-    "nz",
-];
+#[cfg(test)]
+#[allow(dead_code)]
+mod legacy_regions {
+    use super::{Deserialize, Serialize};
 
-pub fn region_name(key: &str) -> &'static str {
-    match key {
-        "hk" => "香港",
-        "tw" => "台湾",
-        "jp" => "日本",
-        "sg" => "新加坡",
-        "kr" => "韩国",
-        "fr" => "法国",
-        "us" => "美国",
-        "ca" => "加拿大",
-        "de" => "德国",
-        "gb" => "英国",
-        "au" => "澳大利亚",
-        "nl" => "荷兰",
-        "ch" => "瑞士",
-        "se" => "瑞典",
-        "fi" => "芬兰",
-        "no" => "挪威",
-        "dk" => "丹麦",
-        "es" => "西班牙",
-        "it" => "意大利",
-        "pl" => "波兰",
-        "at" => "奥地利",
-        "cz" => "捷克",
-        "tr" => "土耳其",
-        "ae" => "阿联酋",
-        "il" => "以色列",
-        "za" => "南非",
-        "br" => "巴西",
-        "ar" => "阿根廷",
-        "cl" => "智利",
-        "co" => "哥伦比亚",
-        "pe" => "秘鲁",
-        "mx" => "墨西哥",
-        "my" => "马来西亚",
-        "th" => "泰国",
-        "vn" => "越南",
-        "ph" => "菲律宾",
-        "in" => "印度",
-        "ru" => "俄罗斯",
-        "nz" => "新西兰",
-        "global" => "全球其他地区",
-        "unknown" => "未知地区",
-        "all" => "全部地区",
-        _ => "未知地区",
-    }
-}
+    pub const REGION_ORDER: [&str; 7] = ["hk", "tw", "jp", "sg", "kr", "fr", "us"];
 
-pub fn region_flag(key: &str) -> &'static str {
-    match key {
-        "hk" => "🇭🇰",
-        "tw" => "🇹🇼",
-        "jp" => "🇯🇵",
-        "sg" => "🇸🇬",
-        "kr" => "🇰🇷",
-        "fr" => "🇫🇷",
-        "us" => "🇺🇸",
-        "ca" => "🇨🇦",
-        "de" => "🇩🇪",
-        "gb" => "🇬🇧",
-        "au" => "🇦🇺",
-        "nl" => "🇳🇱",
-        "ch" => "🇨🇭",
-        "se" => "🇸🇪",
-        "fi" => "🇫🇮",
-        "no" => "🇳🇴",
-        "dk" => "🇩🇰",
-        "es" => "🇪🇸",
-        "it" => "🇮🇹",
-        "pl" => "🇵🇱",
-        "at" => "🇦🇹",
-        "cz" => "🇨🇿",
-        "tr" => "🇹🇷",
-        "ae" => "🇦🇪",
-        "il" => "🇮🇱",
-        "za" => "🇿🇦",
-        "br" => "🇧🇷",
-        "ar" => "🇦🇷",
-        "cl" => "🇨🇱",
-        "co" => "🇨🇴",
-        "pe" => "🇵🇪",
-        "mx" => "🇲🇽",
-        "my" => "🇲🇾",
-        "th" => "🇹🇭",
-        "vn" => "🇻🇳",
-        "ph" => "🇵🇭",
-        "in" => "🇮🇳",
-        "ru" => "🇷🇺",
-        "nz" => "🇳🇿",
-        _ => "🌐",
-    }
-}
+    /// 首选地区之外的全球地区。顺序用于排名页“全球其他地区”分组展示。
+    pub const GLOBAL_REGION_ORDER: [&str; 31] = [
+        "ca", "de", "gb", "au", "nl", "ch", "se", "fi", "no", "dk", "es", "it", "pl", "at", "cz",
+        "tr", "ae", "il", "za", "br", "ar", "cl", "co", "pe", "mx", "my", "th", "vn", "ph", "in",
+        "nz",
+    ];
 
-pub fn region_colos(key: &str) -> &'static [&'static str] {
-    match key {
-        "hk" => &["HKG"],
-        "tw" => &["TPE", "KHH", "RMQ"],
-        "jp" => &["NRT", "KIX", "FUK", "OKA", "UKB", "ITM"],
-        "sg" => &["SIN"],
-        "kr" => &["ICN", "SEL"],
-        "fr" => &["CDG", "MRS"],
-        "us" => &[
-            "LAX", "SJC", "SEA", "ORD", "IAD", "ATL", "DFW", "MIA", "EWR", "BOS", "DEN", "PHX",
-            "IAH", "LAS", "MSP", "DTW", "PHL", "SAN", "CLT", "SLC", "PDX", "AUS",
-        ],
-        _ => &[],
-    }
-}
-
-/// Cloudflare colo → 机房所在城市（中文）。
-/// 只有真实 CF-RAY / trace 返回的 colo 才会进入这里，不用 GeoIP 猜城市。
-pub fn colo_city(colo: &str) -> Option<&'static str> {
-    let city = match colo.trim().to_ascii_uppercase().as_str() {
-        "HKG" => "香港",
-        "TPE" => "台北",
-        "KHH" => "高雄",
-        "RMQ" => "台中",
-        "NRT" | "HND" => "东京",
-        "KIX" | "ITM" => "大阪",
-        "UKB" => "神户",
-        "FUK" => "福冈",
-        "OKA" => "冲绳",
-        "CTS" => "札幌",
-        "SIN" => "新加坡",
-        "ICN" | "SEL" => "首尔",
-        "CDG" => "巴黎",
-        "MRS" => "马赛",
-        "LAX" => "洛杉矶",
-        "SJC" => "圣何塞",
-        "SFO" => "旧金山",
-        "SEA" => "西雅图",
-        "ORD" => "芝加哥",
-        "IAD" => "阿什本",
-        "ATL" => "亚特兰大",
-        "DFW" => "达拉斯",
-        "MIA" => "迈阿密",
-        "EWR" => "纽瓦克",
-        "BOS" => "波士顿",
-        "DEN" => "丹佛",
-        "PHX" => "凤凰城",
-        "IAH" => "休斯敦",
-        "LAS" => "拉斯维加斯",
-        "MSP" => "明尼阿波利斯",
-        "DTW" => "底特律",
-        "PHL" => "费城",
-        "SAN" => "圣迭戈",
-        "CLT" => "夏洛特",
-        "SLC" => "盐湖城",
-        "PDX" => "波特兰",
-        "AUS" => "奥斯汀",
-        "YYZ" => "多伦多",
-        "YVR" => "温哥华",
-        "YUL" => "蒙特利尔",
-        "YYC" => "卡尔加里",
-        "FRA" => "法兰克福",
-        "DUS" => "杜塞尔多夫",
-        "BER" => "柏林",
-        "MUC" => "慕尼黑",
-        "HAM" => "汉堡",
-        "LHR" | "LGW" => "伦敦",
-        "MAN" => "曼彻斯特",
-        "EDI" => "爱丁堡",
-        "SYD" => "悉尼",
-        "MEL" => "墨尔本",
-        "BNE" => "布里斯班",
-        "PER" => "珀斯",
-        "ADL" => "阿德莱德",
-        "AMS" => "阿姆斯特丹",
-        "ZRH" => "苏黎世",
-        "ARN" => "斯德哥尔摩",
-        "HEL" => "赫尔辛基",
-        "OSL" => "奥斯陆",
-        "CPH" => "哥本哈根",
-        "MAD" => "马德里",
-        "BCN" => "巴塞罗那",
-        "MXP" => "米兰",
-        "FCO" => "罗马",
-        "WAW" => "华沙",
-        "VIE" => "维也纳",
-        "PRG" => "布拉格",
-        "IST" => "伊斯坦布尔",
-        "DXB" => "迪拜",
-        "TLV" => "特拉维夫",
-        "JNB" => "约翰内斯堡",
-        "CPT" => "开普敦",
-        "GRU" => "圣保罗",
-        "GIG" => "里约热内卢",
-        "EZE" => "布宜诺斯艾利斯",
-        "SCL" => "圣地亚哥",
-        "BOG" => "波哥大",
-        "LIM" => "利马",
-        "MEX" => "墨西哥城",
-        "KUL" => "吉隆坡",
-        "BKK" => "曼谷",
-        "SGN" => "胡志明市",
-        "HAN" => "河内",
-        "MNL" => "马尼拉",
-        "BOM" => "孟买",
-        "MAA" => "金奈",
-        "DEL" => "新德里",
-        "BLR" => "班加罗尔",
-        "SVO" | "DME" => "莫斯科",
-        "AKL" => "奥克兰",
-        _ => return None,
-    };
-    Some(city)
-}
-
-/// 界面与导出使用的节点地理位置名。
-/// 香港 / 台湾 / 新加坡只显示自身；其余国家在 colo 能识别城市时显示「国家 + 城市」。
-pub fn node_display_name(region: &str, colo: &str) -> String {
-    let region = region.trim();
-    if region == "unknown" || region == "global" {
-        return region_name(region).to_string();
-    }
-    if matches!(region, "hk" | "tw" | "sg") {
-        return region_name(region).to_string();
-    }
-    match colo_city(colo) {
-        Some(city) => format!("{}{}", region_name(region), city),
-        None => region_name(region).to_string(),
-    }
-}
-
-pub fn region_for_colo(colo: &str) -> Option<&'static str> {
-    let colo = colo.to_ascii_uppercase();
-    for key in REGION_ORDER {
-        if region_colos(key).iter().any(|c| *c == colo) {
-            return Some(key);
+    pub fn region_name(key: &str) -> &'static str {
+        match key {
+            "hk" => "香港",
+            "tw" => "台湾",
+            "jp" => "日本",
+            "sg" => "新加坡",
+            "kr" => "韩国",
+            "fr" => "法国",
+            "us" => "美国",
+            "ca" => "加拿大",
+            "de" => "德国",
+            "gb" => "英国",
+            "au" => "澳大利亚",
+            "nl" => "荷兰",
+            "ch" => "瑞士",
+            "se" => "瑞典",
+            "fi" => "芬兰",
+            "no" => "挪威",
+            "dk" => "丹麦",
+            "es" => "西班牙",
+            "it" => "意大利",
+            "pl" => "波兰",
+            "at" => "奥地利",
+            "cz" => "捷克",
+            "tr" => "土耳其",
+            "ae" => "阿联酋",
+            "il" => "以色列",
+            "za" => "南非",
+            "br" => "巴西",
+            "ar" => "阿根廷",
+            "cl" => "智利",
+            "co" => "哥伦比亚",
+            "pe" => "秘鲁",
+            "mx" => "墨西哥",
+            "my" => "马来西亚",
+            "th" => "泰国",
+            "vn" => "越南",
+            "ph" => "菲律宾",
+            "in" => "印度",
+            "ru" => "俄罗斯",
+            "nz" => "新西兰",
+            "global" => "全球其他地区",
+            "unknown" => "未知地区",
+            "all" => "全部地区",
+            _ => "未知地区",
         }
     }
-    None
-}
 
-/// Cloudflare 实际 colo → 国家/地区。映射来自 LeilaoMi/cf-best-ip（MIT）
-/// 的 COLO_TO_COUNTRY 表，并补充本项目已有的 KHH/FUK/OKA 等代码。
-/// 这里不使用 GeoIP：只有真实 CF-RAY/trace 返回的 colo 才进入此表。
-pub fn global_region_for_colo(colo: &str) -> Option<&'static str> {
-    let key = match colo.trim().to_ascii_uppercase().as_str() {
-        "HKG" => "hk",
-        "TPE" | "KHH" | "RMQ" => "tw",
-        "NRT" | "KIX" | "FUK" | "OKA" | "UKB" | "ITM" => "jp",
-        "SIN" => "sg",
-        "ICN" | "SEL" => "kr",
-        "CDG" | "MRS" => "fr",
-        "LAX" | "SJC" | "SEA" | "ORD" | "IAD" | "DFW" | "ATL" | "EWR" | "MIA" | "DEN"
-        | "BOS" | "SFO" | "PHX" | "IAH" | "LAS" | "MSP" | "DTW" | "PHL" | "SAN" | "CLT"
-        | "SLC" | "PDX" | "AUS" => "us",
-        "YYZ" | "YVR" | "YUL" | "YYC" => "ca",
-        "FRA" | "DUS" | "BER" | "MUC" | "HAM" => "de",
-        "LHR" | "LGW" | "MAN" | "EDI" => "gb",
-        "SYD" | "MEL" | "BNE" | "PER" | "ADL" => "au",
-        "AMS" => "nl",
-        "ZRH" => "ch",
-        "ARN" => "se",
-        "HEL" => "fi",
-        "OSL" => "no",
-        "CPH" => "dk",
-        "MAD" | "BCN" => "es",
-        "MXP" | "FCO" => "it",
-        "WAW" => "pl",
-        "VIE" => "at",
-        "PRG" => "cz",
-        "IST" => "tr",
-        "DXB" => "ae",
-        "TLV" => "il",
-        "JNB" | "CPT" => "za",
-        "GRU" | "GIG" => "br",
-        "EZE" => "ar",
-        "SCL" => "cl",
-        "BOG" => "co",
-        "LIM" => "pe",
-        "MEX" => "mx",
-        "KUL" => "my",
-        "BKK" => "th",
-        "SGN" | "HAN" => "vn",
-        "MNL" => "ph",
-        "BOM" | "MAA" | "DEL" | "BLR" => "in",
-        "SVO" | "DME" => "ru",
-        "AKL" => "nz",
-        _ => {
-            if colo.trim().is_empty() {
-                return None;
+    pub fn region_flag(key: &str) -> &'static str {
+        match key {
+            "hk" => "🇭🇰",
+            "tw" => "🇹🇼",
+            "jp" => "🇯🇵",
+            "sg" => "🇸🇬",
+            "kr" => "🇰🇷",
+            "fr" => "🇫🇷",
+            "us" => "🇺🇸",
+            "ca" => "🇨🇦",
+            "de" => "🇩🇪",
+            "gb" => "🇬🇧",
+            "au" => "🇦🇺",
+            "nl" => "🇳🇱",
+            "ch" => "🇨🇭",
+            "se" => "🇸🇪",
+            "fi" => "🇫🇮",
+            "no" => "🇳🇴",
+            "dk" => "🇩🇰",
+            "es" => "🇪🇸",
+            "it" => "🇮🇹",
+            "pl" => "🇵🇱",
+            "at" => "🇦🇹",
+            "cz" => "🇨🇿",
+            "tr" => "🇹🇷",
+            "ae" => "🇦🇪",
+            "il" => "🇮🇱",
+            "za" => "🇿🇦",
+            "br" => "🇧🇷",
+            "ar" => "🇦🇷",
+            "cl" => "🇨🇱",
+            "co" => "🇨🇴",
+            "pe" => "🇵🇪",
+            "mx" => "🇲🇽",
+            "my" => "🇲🇾",
+            "th" => "🇹🇭",
+            "vn" => "🇻🇳",
+            "ph" => "🇵🇭",
+            "in" => "🇮🇳",
+            "ru" => "🇷🇺",
+            "nz" => "🇳🇿",
+            _ => "🌐",
+        }
+    }
+
+    pub fn region_colos(key: &str) -> &'static [&'static str] {
+        match key {
+            "hk" => &["HKG"],
+            "tw" => &["TPE", "KHH", "RMQ"],
+            "jp" => &["NRT", "KIX", "FUK", "OKA", "UKB", "ITM"],
+            "sg" => &["SIN"],
+            "kr" => &["ICN", "SEL"],
+            "fr" => &["CDG", "MRS"],
+            "us" => &[
+                "LAX", "SJC", "SEA", "ORD", "IAD", "ATL", "DFW", "MIA", "EWR", "BOS", "DEN", "PHX",
+                "IAH", "LAS", "MSP", "DTW", "PHL", "SAN", "CLT", "SLC", "PDX", "AUS",
+            ],
+            _ => &[],
+        }
+    }
+
+    /// Cloudflare colo → 机房所在城市（中文）。
+    /// 只有真实 CF-RAY / trace 返回的 colo 才会进入这里，不用 GeoIP 猜城市。
+    pub fn colo_city(colo: &str) -> Option<&'static str> {
+        let city = match colo.trim().to_ascii_uppercase().as_str() {
+            "HKG" => "香港",
+            "TPE" => "台北",
+            "KHH" => "高雄",
+            "RMQ" => "台中",
+            "NRT" | "HND" => "东京",
+            "KIX" | "ITM" => "大阪",
+            "UKB" => "神户",
+            "FUK" => "福冈",
+            "OKA" => "冲绳",
+            "CTS" => "札幌",
+            "SIN" => "新加坡",
+            "ICN" | "SEL" => "首尔",
+            "CDG" => "巴黎",
+            "MRS" => "马赛",
+            "LAX" => "洛杉矶",
+            "SJC" => "圣何塞",
+            "SFO" => "旧金山",
+            "SEA" => "西雅图",
+            "ORD" => "芝加哥",
+            "IAD" => "阿什本",
+            "ATL" => "亚特兰大",
+            "DFW" => "达拉斯",
+            "MIA" => "迈阿密",
+            "EWR" => "纽瓦克",
+            "BOS" => "波士顿",
+            "DEN" => "丹佛",
+            "PHX" => "凤凰城",
+            "IAH" => "休斯敦",
+            "LAS" => "拉斯维加斯",
+            "MSP" => "明尼阿波利斯",
+            "DTW" => "底特律",
+            "PHL" => "费城",
+            "SAN" => "圣迭戈",
+            "CLT" => "夏洛特",
+            "SLC" => "盐湖城",
+            "PDX" => "波特兰",
+            "AUS" => "奥斯汀",
+            "YYZ" => "多伦多",
+            "YVR" => "温哥华",
+            "YUL" => "蒙特利尔",
+            "YYC" => "卡尔加里",
+            "FRA" => "法兰克福",
+            "DUS" => "杜塞尔多夫",
+            "BER" => "柏林",
+            "MUC" => "慕尼黑",
+            "HAM" => "汉堡",
+            "LHR" | "LGW" => "伦敦",
+            "MAN" => "曼彻斯特",
+            "EDI" => "爱丁堡",
+            "SYD" => "悉尼",
+            "MEL" => "墨尔本",
+            "BNE" => "布里斯班",
+            "PER" => "珀斯",
+            "ADL" => "阿德莱德",
+            "AMS" => "阿姆斯特丹",
+            "ZRH" => "苏黎世",
+            "ARN" => "斯德哥尔摩",
+            "HEL" => "赫尔辛基",
+            "OSL" => "奥斯陆",
+            "CPH" => "哥本哈根",
+            "MAD" => "马德里",
+            "BCN" => "巴塞罗那",
+            "MXP" => "米兰",
+            "FCO" => "罗马",
+            "WAW" => "华沙",
+            "VIE" => "维也纳",
+            "PRG" => "布拉格",
+            "IST" => "伊斯坦布尔",
+            "DXB" => "迪拜",
+            "TLV" => "特拉维夫",
+            "JNB" => "约翰内斯堡",
+            "CPT" => "开普敦",
+            "GRU" => "圣保罗",
+            "GIG" => "里约热内卢",
+            "EZE" => "布宜诺斯艾利斯",
+            "SCL" => "圣地亚哥",
+            "BOG" => "波哥大",
+            "LIM" => "利马",
+            "MEX" => "墨西哥城",
+            "KUL" => "吉隆坡",
+            "BKK" => "曼谷",
+            "SGN" => "胡志明市",
+            "HAN" => "河内",
+            "MNL" => "马尼拉",
+            "BOM" => "孟买",
+            "MAA" => "金奈",
+            "DEL" => "新德里",
+            "BLR" => "班加罗尔",
+            "SVO" | "DME" => "莫斯科",
+            "AKL" => "奥克兰",
+            _ => return None,
+        };
+        Some(city)
+    }
+
+    /// 界面与导出使用的节点地理位置名。
+    /// 香港 / 台湾 / 新加坡只显示自身；其余国家在 colo 能识别城市时显示「国家 + 城市」。
+    pub fn node_display_name(region: &str, colo: &str) -> String {
+        let region = region.trim();
+        if region == "unknown" || region == "global" {
+            return region_name(region).to_string();
+        }
+        if matches!(region, "hk" | "tw" | "sg") {
+            return region_name(region).to_string();
+        }
+        match colo_city(colo) {
+            Some(city) => format!("{}{}", region_name(region), city),
+            None => region_name(region).to_string(),
+        }
+    }
+
+    pub fn region_for_colo(colo: &str) -> Option<&'static str> {
+        let colo = colo.to_ascii_uppercase();
+        for key in REGION_ORDER {
+            if region_colos(key).iter().any(|c| *c == colo) {
+                return Some(key);
             }
-            return Some("unknown");
         }
-    };
-    Some(key)
-}
+        None
+    }
 
-/// 首选七地区优先；其余有效 colo 归入全球地区；空 colo 返回 None。
-pub fn region_for_any_colo(colo: &str) -> Option<&'static str> {
-    region_for_colo(colo).or_else(|| global_region_for_colo(colo))
-}
+    /// Cloudflare 实际 colo → 国家/地区。映射来自 LeilaoMi/cf-best-ip（MIT）
+    /// 的 COLO_TO_COUNTRY 表，并补充本项目已有的 KHH/FUK/OKA 等代码。
+    /// 这里不使用 GeoIP：只有真实 CF-RAY/trace 返回的 colo 才进入此表。
+    pub fn global_region_for_colo(colo: &str) -> Option<&'static str> {
+        let key = match colo.trim().to_ascii_uppercase().as_str() {
+            "HKG" => "hk",
+            "TPE" | "KHH" | "RMQ" => "tw",
+            "NRT" | "KIX" | "FUK" | "OKA" | "UKB" | "ITM" => "jp",
+            "SIN" => "sg",
+            "ICN" | "SEL" => "kr",
+            "CDG" | "MRS" => "fr",
+            "LAX" | "SJC" | "SEA" | "ORD" | "IAD" | "DFW" | "ATL" | "EWR" | "MIA" | "DEN"
+            | "BOS" | "SFO" | "PHX" | "IAH" | "LAS" | "MSP" | "DTW" | "PHL" | "SAN" | "CLT"
+            | "SLC" | "PDX" | "AUS" => "us",
+            "YYZ" | "YVR" | "YUL" | "YYC" => "ca",
+            "FRA" | "DUS" | "BER" | "MUC" | "HAM" => "de",
+            "LHR" | "LGW" | "MAN" | "EDI" => "gb",
+            "SYD" | "MEL" | "BNE" | "PER" | "ADL" => "au",
+            "AMS" => "nl",
+            "ZRH" => "ch",
+            "ARN" => "se",
+            "HEL" => "fi",
+            "OSL" => "no",
+            "CPH" => "dk",
+            "MAD" | "BCN" => "es",
+            "MXP" | "FCO" => "it",
+            "WAW" => "pl",
+            "VIE" => "at",
+            "PRG" => "cz",
+            "IST" => "tr",
+            "DXB" => "ae",
+            "TLV" => "il",
+            "JNB" | "CPT" => "za",
+            "GRU" | "GIG" => "br",
+            "EZE" => "ar",
+            "SCL" => "cl",
+            "BOG" => "co",
+            "LIM" => "pe",
+            "MEX" => "mx",
+            "KUL" => "my",
+            "BKK" => "th",
+            "SGN" | "HAN" => "vn",
+            "MNL" => "ph",
+            "BOM" | "MAA" | "DEL" | "BLR" => "in",
+            "SVO" | "DME" => "ru",
+            "AKL" => "nz",
+            _ => {
+                if colo.trim().is_empty() {
+                    return None;
+                }
+                return Some("unknown");
+            }
+        };
+        Some(key)
+    }
 
-pub fn region_options() -> Vec<RegionInfo> {
-    REGION_ORDER
-        .iter()
-        .map(|k| RegionInfo {
-            key: (*k).to_string(),
-            name: region_name(k).to_string(),
-            flag: region_flag(k).to_string(),
-            colos: region_colos(k).iter().map(|s| (*s).to_string()).collect(),
-        })
-        .collect()
-}
+    /// 首选七地区优先；其余有效 colo 归入全球地区；空 colo 返回 None。
+    pub fn region_for_any_colo(colo: &str) -> Option<&'static str> {
+        region_for_colo(colo).or_else(|| global_region_for_colo(colo))
+    }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RegionInfo {
-    pub key: String,
-    pub name: String,
-    pub flag: String,
-    pub colos: Vec<String>,
+    pub fn region_options() -> Vec<RegionInfo> {
+        REGION_ORDER
+            .iter()
+            .map(|k| RegionInfo {
+                key: (*k).to_string(),
+                name: region_name(k).to_string(),
+                flag: region_flag(k).to_string(),
+                colos: region_colos(k).iter().map(|s| (*s).to_string()).collect(),
+            })
+            .collect()
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct RegionInfo {
+        pub key: String,
+        pub name: String,
+        pub flag: String,
+        pub colos: Vec<String>,
+    }
+
+    #[test]
+    fn legacy_region_helpers_match_shared_core() {
+        for key in REGION_ORDER {
+            assert_eq!(region_name(key), mikasa_core::region::region_name(key));
+            assert_eq!(region_flag(key), mikasa_core::region::region_flag(key));
+            assert_eq!(region_colos(key), mikasa_core::region::region_colos(key));
+        }
+        for colo in ["HKG", "NRT", "FRA", "LAX", "AKL", "ZZZ", ""] {
+            assert_eq!(colo_city(colo), mikasa_core::region::colo_city(colo));
+            assert_eq!(
+                region_for_any_colo(colo),
+                mikasa_core::region::region_for_any_colo(colo)
+            );
+            assert_eq!(
+                node_display_name("jp", colo),
+                mikasa_core::region::node_display_name("jp", colo)
+            );
+        }
+        let legacy = region_options()
+            .into_iter()
+            .map(|item| (item.key, item.name, item.flag, item.colos))
+            .collect::<Vec<_>>();
+        let shared = mikasa_core::region::region_options()
+            .into_iter()
+            .map(|item| (item.key, item.name, item.flag, item.colos))
+            .collect::<Vec<_>>();
+        assert_eq!(legacy, shared);
+    }
 }
 
 fn default_speed_source() -> String {
@@ -406,7 +447,7 @@ impl Default for AppSettings {
             auto_detect_network: true,
             auto_refresh_sources: true,
             source_refresh_minutes: 60,
-            download_url: "https://speed.cloudflare.com/__down?bytes=104857600".to_string(),
+            download_url: "https://speed.cloudflare.com/__down?bytes=99999999".to_string(),
             backup_download_url: "https://speed.cloudflare.com/__down?bytes=52428800".to_string(),
             speed_source: default_speed_source(),
             backup_speed_source: default_backup_speed_source(),
@@ -906,4 +947,3 @@ pub struct RegistryDiscovery {
     pub rejected: usize,
     pub warnings: Vec<String>,
 }
-

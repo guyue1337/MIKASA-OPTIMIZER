@@ -64,6 +64,12 @@ function score(row: ScanResult) {
   return speedScore * 0.60 + latencyScore * 0.30 + Math.max(0, 100 - row.loss * 5) * 0.10
 }
 
+function shortSource(source: string) {
+  const parts = source.split('/').map((part) => part.trim()).filter(Boolean)
+  if (parts.length <= 1) return source || '—'
+  return `${parts[0]} +${parts.length - 1}`
+}
+
 const passedCount = computed(() => filtered.value.filter((row) => row.status === 'passed').length)
 const sortLabel = computed(() => {
   if (sortMode.value === 'latency') return '延迟优先'
@@ -274,7 +280,7 @@ watch(
           <span class="speed">{{ row.speedMbS.toFixed(2) }}</span>
           <span class="mbps">{{ row.speedMbps.toFixed(1) }}</span>
           <span :class="{ warn: row.loss > 5 }">{{ row.loss.toFixed(1) }}%</span>
-          <span class="source">{{ row.source }}</span>
+          <span class="source" :title="row.source">{{ shortSource(row.source) }}</span>
           <span class="status" :class="{ ref: row.status !== 'passed' }">
             <i></i>{{ row.status === 'passed' ? '完整通过' : row.status === 'latency_below' ? '未达延迟' : row.status === 'speed_below' ? '速度偏低' : row.status || '参考' }}
           </span>

@@ -1,0 +1,11 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+# Rust cdylib artifacts are rebuilt by cargo-ndk / CI before assembleDebug.
+app/src/main/jniLibs/**/*.so

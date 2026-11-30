@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">三笠优选</string>
+    <string name="scan_channel_name">扫描任务</string>
+    <string name="scan_channel_description">显示 IP 优选任务的前台运行状态</string>
+    <string name="scan_notification_title">三笠优选</string>
+    <string name="scan_notification_waiting">核心未接入，等待 UniFFI 绑定</string>
+</resources>

@@ -78,6 +78,32 @@ fn desired_ui_scale(window: &tauri::WebviewWindow, state: &AppState) -> Result<f
     Ok(desired.min(fit).clamp(1.0, 2.5))
 }
 
+#[cfg(target_os = "macos")]
+fn apply_macos_window_bounds(
+    window: &tauri::WebviewWindow,
+    rounded: f64,
+) -> Result<(), String> {
+    let (logical_width, logical_height) =
+        monitor_logical_size(window).ok_or_else(|| "无法获取 macOS 显示器尺寸".to_string())?;
+    let work_width = (logical_width - 24.0).max(1.0);
+    let work_height = (logical_height - 96.0).max(1.0);
+    let width = (1360.0 * rounded).min(work_width);
+    let height = (860.0 * rounded).min(work_height);
+    let min_width = (1280.0 * rounded).min(work_width).min(width);
+    let min_height = (800.0 * rounded).min(work_height).min(height);
+
+    window
+        .set_min_size(Some(tauri::LogicalSize::new(min_width, min_height)))
+        .map_err(|e| format!("设置 macOS 最小窗口尺寸失败: {e}"))?;
+    window
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|e| format!("设置 macOS 窗口尺寸失败: {e}"))?;
+    window
+        .center()
+        .map_err(|e| format!("居中 macOS 窗口失败: {e}"))?;
+    Ok(())
+}
+
 pub fn apply_ui_scale(
     window: &tauri::WebviewWindow,
     state: &AppState,
@@ -91,19 +117,26 @@ pub fn apply_ui_scale(
         return Ok(());
     }
     if force && changed {
-        if let Some((logical_width, logical_height)) = monitor_logical_size(window) {
-            let width = (1360.0 * rounded)
-                .min(logical_width * 0.92)
-                .max(1280.0);
-            let height = (860.0 * rounded)
-                .min(logical_height * 0.90)
-                .max(800.0);
-            let _ = window.set_min_size(Some(tauri::LogicalSize::new(
-                1280.0 * rounded,
-                800.0 * rounded,
-            )));
-            let _ = window.set_size(tauri::LogicalSize::new(width, height));
-            let _ = window.center();
+        #[cfg(target_os = "macos")]
+        {
+            apply_macos_window_bounds(window, rounded)?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if let Some((logical_width, logical_height)) = monitor_logical_size(window) {
+                let width = (1360.0 * rounded)
+                    .min(logical_width * 0.92)
+                    .max(1280.0);
+                let height = (860.0 * rounded)
+                    .min(logical_height * 0.90)
+                    .max(800.0);
+                let _ = window.set_min_size(Some(tauri::LogicalSize::new(
+                    1280.0 * rounded,
+                    800.0 * rounded,
+                )));
+                let _ = window.set_size(tauri::LogicalSize::new(width, height));
+                let _ = window.center();
+            }
         }
     }
     window
@@ -271,6 +304,10 @@ pub fn run() {
             };
             app.manage(state);
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = apply_macos_window_bounds(&window, 1.0);
+                }
                 if let Some(icon) = app.default_window_icon() {
                     let _ = window.set_icon(icon.clone());
                 }

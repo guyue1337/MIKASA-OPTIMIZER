@@ -22,9 +22,11 @@ import {
 } from '@lucide/vue'
 import { api, isTauri } from '../api'
 import { state, refreshDashboard } from '../store'
+import { isMacOS } from '../platform'
 import type { ExportOptions, GithubStatus, GithubUploadOutcome, ScanResult } from '../types'
 
 const message = useMessage()
+const credentialStoreLabel = isMacOS ? 'Apple 钥匙串' : 'Windows 凭据管理器'
 const repo = ref('')
 const token = ref('')
 const branch = ref('main')
@@ -258,7 +260,7 @@ async function saveConfig() {
     token.value = ''
     check.value = null
     checkError.value = ''
-    message.success('GitHub Token 已保存到 Windows 凭据管理器')
+    message.success(`GitHub Token 已保存到 ${credentialStoreLabel}`)
   } catch (error) {
     message.error(String(error))
   } finally {
@@ -398,7 +400,7 @@ onMounted(load)
     <header class="page-header">
       <div>
         <h2>GitHub 上传</h2>
-        <p>先筛选节点，再上传为脚本可直接读取的 ASCII 文本；Token 仅保存在 Windows 凭据管理器。</p>
+        <p>先筛选节点，再上传为脚本可直接读取的 ASCII 文本；Token 仅保存在 {{ credentialStoreLabel }}。</p>
       </div>
       <div class="header-actions">
         <button class="btn-ghost" @click="load"><RefreshCw :size="14" />刷新状态</button>

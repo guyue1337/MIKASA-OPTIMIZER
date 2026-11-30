@@ -1,0 +1,104 @@
+name: macOS Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - feat/cross-platform
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.1"
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.0"
+          targets: "aarch64-apple-darwin,x86_64-apple-darwin"
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+      - name: Test shared core
+        run: cargo test --manifest-path crates/mikasa-core/Cargo.toml --locked
+
+      - name: Test FFI boundary
+        run: cargo test --manifest-path crates/mikasa-ffi/Cargo.toml --locked
+
+      - name: Build macOS app and DMG
+        run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg --no-sign
+
+      - name: Verify universal bundle structure
+        run: |
+          set -euo pipefail
+          APP=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app | head -n 1)
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          BIN="$APP/Contents/MacOS/$EXEC"
+          echo "App: $APP"
+          echo "Binary: $BIN"
+          lipo -archs "$BIN" | tee /tmp/mikasa-archs.txt
+          grep -q arm64 /tmp/mikasa-archs.txt
+          grep -q x86_64 /tmp/mikasa-archs.txt
+          vtool -show-build "$BIN" | tee /tmp/mikasa-vtool.txt
+          grep -q "minos 11.0" /tmp/mikasa-vtool.txt
+          plutil -lint "$APP/Contents/Info.plist"
+          codesign -dv "$APP" 2>&1 | head -n 20 || true
+          hdiutil verify src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+      - name: Launch smoke test (best effort)
+        continue-on-error: true
+        run: |
+          APP=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app | head -n 1)
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          open -n "$APP"
+          sleep 12
+          pgrep -fl "$EXEC" && echo "macOS app process is alive"
+
+      - name: Collect build metadata
+        run: |
+          mkdir -p artifacts/ci
+          node --version > artifacts/ci/node-version.txt
+          npm --version > artifacts/ci/npm-version.txt
+          rustc --version > artifacts/ci/rustc-version.txt
+          cargo --version > artifacts/ci/cargo-version.txt
+          uname -a > artifacts/ci/system.txt
+          find src-tauri/target/universal-apple-darwin/release/bundle -maxdepth 4 -type f -print > artifacts/ci/bundle-files.txt
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mikasa-macos-unsigned-${{ runner.arch }}
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            artifacts/ci/*
+          if-no-files-found: error

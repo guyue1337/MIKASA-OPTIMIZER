@@ -1,0 +1,26 @@
+pub mod candidates;
+pub mod db;
+pub mod error;
+pub mod export;
+pub mod models;
+pub mod platform;
+pub mod region;
+pub mod scan;
+pub mod scoring;
+pub mod speed_source;
+pub mod speedtest;
+
+pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub fn version() -> &'static str {
+    CORE_VERSION
+}
+
+pub use error::CoreError;
+pub use models::*;
+pub use region::{
+    colo_city, global_region_for_colo, group_for_region, node_display_name, region_colos,
+    region_flag, region_for_any_colo, region_for_colo, region_name, region_options, RegionInfo,
+    GLOBAL_REGION_ORDER, REGION_ORDER,
+};
+pub use scoring::score_for;

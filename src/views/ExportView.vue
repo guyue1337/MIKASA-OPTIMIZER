@@ -500,6 +500,71 @@ async function exportNow() {
 .outcome-files { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
 .outcome-files span { padding: 2px 5px; border-radius: 4px; background: rgba(88, 117, 205, 0.12); color: #92a8df; font-size: 8.5px; }
 
+html[data-theme="light"] .preview-stats div,
+html[data-theme="light"] .file-item,
+html[data-theme="light"] .preview-table,
+html[data-theme="light"] .preview-code,
+html[data-theme="light"] .format-code {
+  border-color: rgba(58, 83, 140, 0.14);
+  background: #f7f9fe;
+}
+
+html[data-theme="light"] .file-item.all {
+  border-color: rgba(79, 111, 232, 0.24);
+  background: #eef3ff;
+}
+
+html[data-theme="light"] .preview-table {
+  background: #ffffff;
+}
+
+html[data-theme="light"] .preview-row {
+  border-bottom-color: rgba(58, 83, 140, 0.1);
+  color: #40506a;
+}
+
+html[data-theme="light"] .preview-head-row {
+  background: #eef3fb;
+  color: #5b6b87;
+}
+
+html[data-theme="light"] .preview-ip,
+html[data-theme="light"] .format-code,
+html[data-theme="light"] .preview-code {
+  color: #2f4f94;
+}
+
+html[data-theme="light"] .preview-region {
+  color: #26364f;
+}
+
+html[data-theme="light"] .preview-latency {
+  color: #1a6e9e;
+}
+
+html[data-theme="light"] .preview-speed {
+  color: #157a4a;
+}
+
+html[data-theme="light"] .preview-empty {
+  border-color: rgba(58, 83, 140, 0.22);
+  color: #64718a;
+}
+
+html[data-theme="light"] .preview-empty strong {
+  color: #3f4f69;
+}
+
+html[data-theme="light"] .export-tip {
+  border-color: rgba(79, 111, 232, 0.2);
+  background: #f0f4ff;
+  color: #4c5e7d;
+}
+
+html[data-theme="light"] .export-tip strong {
+  color: #26364f;
+}
+
 @media (max-width: 1310px) {
   .export-grid { grid-template-columns: 1fr; }
   .export-button { margin-top: 4px; }

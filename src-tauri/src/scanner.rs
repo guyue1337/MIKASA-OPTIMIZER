@@ -33,15 +33,25 @@ struct Verified {
 }
 
 fn selected_regions(req: &ScanRequest) -> Vec<String> {
-    if req.regions.iter().any(|r| r == "all") {
-        REGION_ORDER.iter().map(|s| s.to_string()).collect()
-    } else {
-        req.regions
-            .iter()
-            .filter(|r| REGION_ORDER.contains(&r.as_str()))
-            .cloned()
-            .collect()
-    }
+    let core_request = mikasa_core::models::ScanRequest {
+        regions: req.regions.clone(),
+        per_region_top: req.per_region_top,
+        download_top_per_region: req.download_top_per_region,
+        port: req.port,
+        concurrency: req.concurrency,
+        latency_limit_ms: req.latency_limit_ms,
+        speed_limit_mb_s: req.speed_limit_mb_s,
+        download_seconds: req.download_seconds,
+        min_download_bytes: req.min_download_bytes,
+        latency_rounds: req.latency_rounds,
+        stability_rounds: req.stability_rounds,
+        download_threads: req.download_threads,
+        smart_supplement: req.smart_supplement,
+        max_candidates: req.max_candidates,
+        source_filter: req.source_filter.clone(),
+        download_url: req.download_url.clone(),
+    };
+    mikasa_core::scan::selected_regions(&core_request)
 }
 
 fn log(app: &AppHandle, state: &AppState, scan_id: &str, level: &str, message: &str) {
@@ -62,7 +72,11 @@ fn log(app: &AppHandle, state: &AppState, scan_id: &str, level: &str, message: &
             message
         );
         use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join(format!("scan-{scan_id}.log"))) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_dir.join(format!("scan-{scan_id}.log")))
+        {
             let _ = f.write_all(line.as_bytes());
         }
     }
@@ -99,7 +113,13 @@ async fn wait_while_paused(
             p.message = "任务已暂停，点击「继续」恢复扫描".to_string();
         }
         emit_progress(app, progress, state);
-        log(app, state, scan_id, "warn", "扫描已暂停：等待当前测试项完成后不再派发新任务");
+        log(
+            app,
+            state,
+            scan_id,
+            "warn",
+            "扫描已暂停：等待当前测试项完成后不再派发新任务",
+        );
     }
     loop {
         if is_cancelled(cancel) {
@@ -146,11 +166,27 @@ fn save_candidate_status(
 }
 
 fn score_for(v: &Verified, speed_limit: f64) -> f64 {
-    let speed = v.download.as_ref().map(|d| d.mb_s).unwrap_or(0.0);
-    let speed_norm = ((speed / speed_limit.max(0.1)).min(3.0) / 3.0 * 100.0).max(0.0);
-    let latency_norm = (100.0 - v.latency.avg_ms / 4.0).clamp(0.0, 100.0);
-    let loss_norm = (100.0 - v.latency.loss_pct).clamp(0.0, 100.0);
-    (speed_norm * 0.60 + latency_norm * 0.30 + loss_norm * 0.10).clamp(0.0, 100.0)
+    mikasa_core::scoring::score_for(
+        v.download.as_ref().map(|d| d.mb_s).unwrap_or(0.0),
+        v.latency.avg_ms,
+        v.latency.loss_pct,
+        speed_limit,
+    )
+}
+
+fn select_download_jobs(
+    verified: &[Verified],
+    regions: &[String],
+    top_per_group: usize,
+) -> Vec<usize> {
+    let candidates: Vec<mikasa_core::scan::DownloadCandidateRef> = verified
+        .iter()
+        .map(|item| mikasa_core::scan::DownloadCandidateRef {
+            group: item.group.clone(),
+            latency_ms: item.latency.avg_ms,
+        })
+        .collect();
+    mikasa_core::scan::select_download_candidates(&candidates, regions, top_per_group)
 }
 
 pub async fn run_scan(
@@ -166,7 +202,10 @@ pub async fn run_scan(
         return Err("请选择至少一个目标地区".to_string());
     }
     let candidates = {
-        let conn = state.db.lock().map_err(|e| format!("读取候选池失败: {e}"))?;
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| format!("读取候选池失败: {e}"))?;
         db::get_candidates_for_scan(&conn, &req)?
     };
     if candidates.is_empty() {
@@ -187,7 +226,10 @@ pub async fn run_scan(
             ..Default::default()
         };
         if key != "global" && key != "unknown" {
-            stat.candidates = candidates.iter().filter(|c| c.initial_region == *key).count();
+            stat.candidates = candidates
+                .iter()
+                .filter(|c| c.initial_region == *key)
+                .count();
         }
         initial_stats.push(stat);
     }
@@ -225,7 +267,11 @@ pub async fn run_scan(
             let ip = speedtest::parse_ip(&c.ip);
             let probe = match ip {
                 Ok(ip) => speedtest::tcp_probe(ip, c.port, timeout).await,
-                Err(e) => speedtest::TcpProbe { ok: false, error: e, ..Default::default() },
+                Err(e) => speedtest::TcpProbe {
+                    ok: false,
+                    error: e,
+                    ..Default::default()
+                },
             };
             (c, probe)
         }
@@ -245,7 +291,11 @@ pub async fn run_scan(
                 p.tcp_tested = done;
                 p.tcp_passed = p.tcp_ok;
                 p.tested = done;
-                if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == candidate.initial_region) {
+                if let Some(stat) = p
+                    .region_stats
+                    .iter_mut()
+                    .find(|s| s.key == candidate.initial_region)
+                {
                     stat.tcp_ok += 1;
                 }
             }
@@ -262,7 +312,17 @@ pub async fn run_scan(
                 p.message = format!("TCP 连通性：{done}/{}，成功 {}", candidates.len(), p.tcp_ok);
             }
             emit_progress(&app, &progress, &state);
-            log(&app, &state, &scan_id, "info", &format!("TCP 进度 {done}/{}，通过 {}", candidates.len(), tcp_ok.len()));
+            log(
+                &app,
+                &state,
+                &scan_id,
+                "info",
+                &format!(
+                    "TCP 进度 {done}/{}，通过 {}",
+                    candidates.len(),
+                    tcp_ok.len()
+                ),
+            );
         }
     }
     if is_cancelled(&cancel) {
@@ -272,7 +332,13 @@ pub async fn run_scan(
     if tcp_ok.is_empty() {
         return Err("TCP 连通性测试无可用目标".to_string());
     }
-    log(&app, &state, &scan_id, "success", &format!("TCP 测试完成：{}/{} 可连接", tcp_ok.len(), candidates.len()));
+    log(
+        &app,
+        &state,
+        &scan_id,
+        "success",
+        &format!("TCP 测试完成：{}/{} 可连接", tcp_ok.len(), candidates.len()),
+    );
 
     // Phase 2: HTTPS validation + real multi-round latency
     if let Ok(mut p) = progress.lock() {
@@ -301,7 +367,10 @@ pub async fn run_scan(
                 Err(e) => {
                     return (
                         c,
-                        speedtest::TraceProbe { error: e, ..Default::default() },
+                        speedtest::TraceProbe {
+                            error: e,
+                            ..Default::default()
+                        },
                         speedtest::LatencyProbe::default(),
                     )
                 }
@@ -311,9 +380,7 @@ pub async fn run_scan(
                 return (c, trace, speedtest::LatencyProbe::default());
             }
             let latency = match gate.acquire_owned().await {
-                Ok(_permit) => {
-                    speedtest::tcp_latency_probe(ip, c.port, rounds, tcp_timeout).await
-                }
+                Ok(_permit) => speedtest::tcp_latency_probe(ip, c.port, rounds, tcp_timeout).await,
                 Err(_) => speedtest::LatencyProbe::default(),
             };
             (c, trace, latency)
@@ -346,7 +413,8 @@ pub async fn run_scan(
                     if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == group_key) {
                         // 无初始地区标签的候选（如 CM 库）只有拿到真实 colo 后才知道归属；
                         // 把它补记到实际地区池，避免地区表出现「候选 0 / TCP 0 但 HTTPS 47」。
-                        if candidate.initial_region != *key && candidate.initial_region != group_key {
+                        if candidate.initial_region != *key && candidate.initial_region != group_key
+                        {
                             stat.candidates += 1;
                             stat.tcp_ok += 1;
                         }
@@ -356,7 +424,8 @@ pub async fn run_scan(
                 }
                 if latency.ok {
                     // 延迟上限只做标记，不在这一步淘汰：超限候选仍进入下载测速，最终筛选时排除
-                    let within_limit = req.latency_limit_ms <= 0.0 || latency.avg_ms <= req.latency_limit_ms;
+                    let within_limit =
+                        req.latency_limit_ms <= 0.0 || latency.avg_ms <= req.latency_limit_ms;
                     if let Ok(mut p) = progress.lock() {
                         p.latency_ok += 1;
                         p.latency_tested += 1;
@@ -385,7 +454,11 @@ pub async fn run_scan(
                     save_candidate_status(
                         &state,
                         &candidate,
-                        if within_limit { "latency_ok" } else { "latency_below" },
+                        if within_limit {
+                            "latency_ok"
+                        } else {
+                            "latency_below"
+                        },
                         Some(latency.avg_ms),
                         None,
                         Some(latency.loss_pct),
@@ -414,7 +487,16 @@ pub async fn run_scan(
                     if let Ok(mut p) = progress.lock() {
                         p.latency_tested += 1;
                     }
-                    save_candidate_status(&state, &candidate, "latency_failed", None, None, None, None, &trace.colo);
+                    save_candidate_status(
+                        &state,
+                        &candidate,
+                        "latency_failed",
+                        None,
+                        None,
+                        None,
+                        None,
+                        &trace.colo,
+                    );
                     log(
                         &app,
                         &state,
@@ -427,34 +509,70 @@ pub async fn run_scan(
                             trace.colo,
                             latency.success,
                             latency.attempts,
-                            if latency.last_error.is_empty() { String::new() } else { format!(" · {}", latency.last_error) }
+                            if latency.last_error.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · {}", latency.last_error)
+                            }
                         ),
                     );
                 }
             } else {
-                save_candidate_status(&state, &candidate, "colo_unmatched", Some(latency.avg_ms), None, None, None, &trace.colo);
+                save_candidate_status(
+                    &state,
+                    &candidate,
+                    "colo_unmatched",
+                    Some(latency.avg_ms),
+                    None,
+                    None,
+                    None,
+                    &trace.colo,
+                );
                 log(
                     &app,
                     &state,
                     &scan_id,
                     "warn",
-                    &format!("{}:{} colo {} 无法识别国家/地区，已跳过", candidate.ip, candidate.port, trace.colo),
+                    &format!(
+                        "{}:{} colo {} 无法识别国家/地区，已跳过",
+                        candidate.ip, candidate.port, trace.colo
+                    ),
                 );
             }
         } else {
-            save_candidate_status(&state, &candidate, "https_failed", None, None, None, None, "");
+            save_candidate_status(
+                &state,
+                &candidate,
+                "https_failed",
+                None,
+                None,
+                None,
+                None,
+                "",
+            );
             log(
                 &app,
                 &state,
                 &scan_id,
                 "warn",
-                &format!("{}:{} HTTPS/trace 失败：{}", candidate.ip, candidate.port, trace.error),
+                &format!(
+                    "{}:{} HTTPS/trace 失败：{}",
+                    candidate.ip, candidate.port, trace.error
+                ),
             );
         }
         if done % 20 == 0 || done == total_https {
             let (h, c, lt, lp, le) = progress
                 .lock()
-                .map(|p| (p.https_ok, p.colo_ok, p.latency_tested, p.latency_passed, p.latency_eliminated))
+                .map(|p| {
+                    (
+                        p.https_ok,
+                        p.colo_ok,
+                        p.latency_tested,
+                        p.latency_passed,
+                        p.latency_eliminated,
+                    )
+                })
                 .unwrap_or((0, 0, 0, 0, 0));
             if let Ok(mut p) = progress.lock() {
                 p.tested = done;
@@ -534,35 +652,7 @@ pub async fn run_scan(
     // 用户可在 20 / 30 / 50 / 100 / 全部之间调整。0 表示不限制。
     // 地区分组与排名页一致：七个首选地区各自一组，全球其他与未知地区各一组。
     let download_top = req.download_top_per_region;
-    let mut by_group: HashMap<String, Vec<usize>> = HashMap::new();
-    for (idx, item) in verified_all.iter().enumerate() {
-        by_group.entry(item.group.clone()).or_default().push(idx);
-    }
-    let mut group_keys: Vec<String> = regions.clone();
-    if by_group.contains_key("global") {
-        group_keys.push("global".to_string());
-    }
-    if by_group.contains_key("unknown") {
-        group_keys.push("unknown".to_string());
-    }
-    let mut download_jobs: Vec<usize> = Vec::new();
-    for key in group_keys {
-        if let Some(indices) = by_group.get_mut(&key) {
-            indices.sort_by(|a, b| {
-                verified_all[*a]
-                    .latency
-                    .avg_ms
-                    .partial_cmp(&verified_all[*b].latency.avg_ms)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-            let take = if download_top == 0 {
-                indices.len()
-            } else {
-                indices.len().min(download_top)
-            };
-            download_jobs.extend(indices.iter().take(take).copied());
-        }
-    }
+    let download_jobs = select_download_jobs(&verified_all, &regions, download_top);
     let total_downloads = download_jobs.len();
     if let Ok(mut p) = progress.lock() {
         p.message = format!("正在执行真实下载测速（{total_downloads} 个候选）");
@@ -578,9 +668,7 @@ pub async fn run_scan(
         &state,
         &scan_id,
         "info",
-        &format!(
-            "下载测速：每个地区取{limit_description}进入测试，共 {total_downloads} 个候选"
-        ),
+        &format!("下载测速：每个地区取{limit_description}进入测试，共 {total_downloads} 个候选"),
     );
     // 下载测速会共享本机出口带宽：1 线程最接近客户端单连接速度，
     // 多线程只用于快速筛选，数值会因互抢带宽而偏低。
@@ -603,7 +691,8 @@ pub async fn run_scan(
     let primary_url = if let Some(url) = req.download_url.clone() {
         url
     } else if settings.speed_source == crate::speed_source::SOURCE_AUTO {
-        let (_key, url, _probes) = crate::speed_source::resolve_auto(&settings.custom_speed_url).await;
+        let (_key, url, _probes) =
+            crate::speed_source::resolve_auto(&settings.custom_speed_url).await;
         url
     } else {
         crate::speed_source::url_for(&settings.speed_source, &settings.custom_speed_url)
@@ -639,14 +728,31 @@ pub async fn run_scan(
             let ip = match speedtest::parse_ip(&item.candidate.ip) {
                 Ok(ip) => ip,
                 Err(e) => {
-                    return (idx, item, speedtest::DownloadProbe { error: e, ..Default::default() }, String::new());
+                    return (
+                        idx,
+                        item,
+                        speedtest::DownloadProbe {
+                            error: e,
+                            ..Default::default()
+                        },
+                        String::new(),
+                    );
                 }
             };
-            let first = speedtest::download_probe(ip, item.candidate.port, &primary, duration, min_bytes).await;
+            let first =
+                speedtest::download_probe(ip, item.candidate.port, &primary, duration, min_bytes)
+                    .await;
             if first.ok || backup.trim().is_empty() || backup == primary {
                 (idx, item, first, String::new())
             } else {
-                let second = speedtest::download_probe(ip, item.candidate.port, &backup, duration, min_bytes).await;
+                let second = speedtest::download_probe(
+                    ip,
+                    item.candidate.port,
+                    &backup,
+                    duration,
+                    min_bytes,
+                )
+                .await;
                 (idx, item, second, "备用地址".to_string())
             }
         }
@@ -700,7 +806,11 @@ pub async fn run_scan(
                     probe.mbps,
                     probe.bytes as f64 / 1_000_000.0,
                     probe.seconds,
-                    if via.is_empty() { String::new() } else { format!(" · {via}") }
+                    if via.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {via}")
+                    }
                 ),
             );
         } else {
@@ -729,7 +839,11 @@ pub async fn run_scan(
                     "{}:{} 下载未通过：{} ({:.2} MB/s)",
                     item.candidate.ip,
                     item.candidate.port,
-                    if probe.error.is_empty() { "速度低于阈值" } else { &probe.error },
+                    if probe.error.is_empty() {
+                        "速度低于阈值"
+                    } else {
+                        &probe.error
+                    },
                     probe.mb_s
                 ),
             );
@@ -799,8 +913,16 @@ pub async fn run_scan(
         for key in &regions {
             if let Some(indices) = by_region.get_mut(key) {
                 indices.sort_by(|a, b| {
-                    let da = verified_all[*a].download.as_ref().map(|d| d.mb_s).unwrap_or(0.0);
-                    let db = verified_all[*b].download.as_ref().map(|d| d.mb_s).unwrap_or(0.0);
+                    let da = verified_all[*a]
+                        .download
+                        .as_ref()
+                        .map(|d| d.mb_s)
+                        .unwrap_or(0.0);
+                    let db = verified_all[*b]
+                        .download
+                        .as_ref()
+                        .map(|d| d.mb_s)
+                        .unwrap_or(0.0);
                     db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
                 });
                 let take = (req.per_region_top.max(1) + 4).min(indices.len());
@@ -833,7 +955,14 @@ pub async fn run_scan(
                     success += 1;
                 }
                 for _ in 0..extra_rounds {
-                    let probe = speedtest::download_probe(ip, item.candidate.port, &primary, short_duration, short_min).await;
+                    let probe = speedtest::download_probe(
+                        ip,
+                        item.candidate.port,
+                        &primary,
+                        short_duration,
+                        short_min,
+                    )
+                    .await;
                     attempts += 1;
                     if probe.ok {
                         success += 1;
@@ -888,15 +1017,20 @@ pub async fn run_scan(
     for key in &result_regions {
         let mut group: Vec<&Verified> = verified_all
             .iter()
-            .filter(|v| {
-                v.region == *key
-                    && v.download.as_ref().map(|d| d.ok).unwrap_or(false)
-            })
+            .filter(|v| v.region == *key && v.download.as_ref().map(|d| d.ok).unwrap_or(false))
             .collect();
-        group.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        group.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         // 首选地区按 per_region_top 保留；全球其他地区和未知地区只要达标全部保留。
         let preferred = REGION_ORDER.contains(&key.as_str());
-        let quota = if preferred { req.per_region_top.max(1) } else { usize::MAX };
+        let quota = if preferred {
+            req.per_region_top.max(1)
+        } else {
+            usize::MAX
+        };
         let mut taken = 0usize;
         for item in group.iter() {
             let d = item.download.as_ref().unwrap();
@@ -947,14 +1081,30 @@ pub async fn run_scan(
             );
         }
     }
-    let avg_latency = if final_results.is_empty() { 0.0 } else { final_results.iter().map(|r| r.latency).sum::<f64>() / final_results.len() as f64 };
-    let avg_speed = if final_results.is_empty() { 0.0 } else { final_results.iter().map(|r| r.speed_mb_s).sum::<f64>() / final_results.len() as f64 };
+    let avg_latency = if final_results.is_empty() {
+        0.0
+    } else {
+        final_results.iter().map(|r| r.latency).sum::<f64>() / final_results.len() as f64
+    };
+    let avg_speed = if final_results.is_empty() {
+        0.0
+    } else {
+        final_results.iter().map(|r| r.speed_mb_s).sum::<f64>() / final_results.len() as f64
+    };
     {
         let conn = state.db.lock().map_err(|e| format!("保存结果失败: {e}"))?;
         for r in &final_results {
             db::insert_result(&conn, r)?;
         }
-        db::finish_scan(&conn, &scan_id, "completed", candidates.len(), passed_count, avg_latency, avg_speed)?;
+        db::finish_scan(
+            &conn,
+            &scan_id,
+            "completed",
+            candidates.len(),
+            passed_count,
+            avg_latency,
+            avg_speed,
+        )?;
     }
     {
         let mut p = progress.lock().map_err(|e| e.to_string())?;
@@ -991,14 +1141,28 @@ pub async fn run_scan(
                 })
                 .collect();
             stat.final_count = group.len();
-            stat.avg_latency = if group.is_empty() { 0.0 } else { group.iter().map(|r| r.latency).sum::<f64>() / group.len() as f64 };
-            stat.avg_speed = if group.is_empty() { 0.0 } else { group.iter().map(|r| r.speed_mb_s).sum::<f64>() / group.len() as f64 };
+            stat.avg_latency = if group.is_empty() {
+                0.0
+            } else {
+                group.iter().map(|r| r.latency).sum::<f64>() / group.len() as f64
+            };
+            stat.avg_speed = if group.is_empty() {
+                0.0
+            } else {
+                group.iter().map(|r| r.speed_mb_s).sum::<f64>() / group.len() as f64
+            };
         }
     }
     emit_progress(&app, &progress, &state);
     for key in &regions {
-        let passed = final_results.iter().filter(|r| r.region == *key && r.status == "passed").count();
-        let below = final_results.iter().filter(|r| r.region == *key && r.status != "passed").count();
+        let passed = final_results
+            .iter()
+            .filter(|r| r.region == *key && r.status == "passed")
+            .count();
+        let below = final_results
+            .iter()
+            .filter(|r| r.region == *key && r.status != "passed")
+            .count();
         log(
             &app,
             &state,
@@ -1009,17 +1173,29 @@ pub async fn run_scan(
                 region_name(key),
                 passed,
                 below,
-                if passed == 0 && below == 0 { "（未发现该地区实际 colo）" } else { "" }
+                if passed == 0 && below == 0 {
+                    "（未发现该地区实际 colo）"
+                } else {
+                    ""
+                }
             ),
         );
     }
     let global_passed = final_results
         .iter()
-        .filter(|r| r.status == "passed" && !REGION_ORDER.contains(&r.region.as_str()) && r.region != "unknown")
+        .filter(|r| {
+            r.status == "passed"
+                && !REGION_ORDER.contains(&r.region.as_str())
+                && r.region != "unknown"
+        })
         .count();
     let global_below = final_results
         .iter()
-        .filter(|r| r.status != "passed" && !REGION_ORDER.contains(&r.region.as_str()) && r.region != "unknown")
+        .filter(|r| {
+            r.status != "passed"
+                && !REGION_ORDER.contains(&r.region.as_str())
+                && r.region != "unknown"
+        })
         .count();
     let unknown_passed = final_results
         .iter()
@@ -1041,7 +1217,10 @@ pub async fn run_scan(
             &state,
             &scan_id,
             "success",
-            &format!("未知地区：正式保留 {} 个（已保留并标记为未知，不猜测地区）", unknown_passed),
+            &format!(
+                "未知地区：正式保留 {} 个（已保留并标记为未知，不猜测地区）",
+                unknown_passed
+            ),
         );
     }
     log(
@@ -1058,7 +1237,13 @@ pub async fn run_scan(
     Ok(())
 }
 
-fn finish_cancelled(app: &AppHandle, state: &AppState, progress: &Arc<Mutex<ScanProgress>>, scan_id: &str, tested: usize) {
+fn finish_cancelled(
+    app: &AppHandle,
+    state: &AppState,
+    progress: &Arc<Mutex<ScanProgress>>,
+    scan_id: &str,
+    tested: usize,
+) {
     if let Ok(conn) = state.db.lock() {
         let _ = db::finish_scan(&conn, scan_id, "cancelled", tested, 0, 0.0, 0.0);
     }
@@ -1069,6 +1254,123 @@ fn finish_cancelled(app: &AppHandle, state: &AppState, progress: &Arc<Mutex<Scan
         p.finished_at = db::now_text();
     }
     emit_progress(app, progress, state);
-    log(app, state, scan_id, "warn", "扫描已由用户取消，未产生新的优选结果");
-    let _ = app.emit("scan-finished", serde_json::json!({"scanId": scan_id, "status": "cancelled", "count": 0}));
+    log(
+        app,
+        state,
+        scan_id,
+        "warn",
+        "扫描已由用户取消，未产生新的优选结果",
+    );
+    let _ = app.emit(
+        "scan-finished",
+        serde_json::json!({"scanId": scan_id, "status": "cancelled", "count": 0}),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(regions: &[&str]) -> ScanRequest {
+        ScanRequest {
+            regions: regions.iter().map(|region| (*region).to_string()).collect(),
+            per_region_top: 20,
+            download_top_per_region: 30,
+            port: 443,
+            concurrency: 8,
+            latency_limit_ms: 1500.0,
+            speed_limit_mb_s: 1.0,
+            download_seconds: 5,
+            min_download_bytes: 1,
+            latency_rounds: 2,
+            stability_rounds: 1,
+            download_threads: 1,
+            smart_supplement: false,
+            max_candidates: 1024,
+            source_filter: Vec::new(),
+            download_url: None,
+        }
+    }
+
+    fn candidate(ip: &str) -> Candidate {
+        Candidate {
+            id: 0,
+            ip: ip.to_string(),
+            port: 443,
+            sources: Vec::new(),
+            initial_region: String::new(),
+            first_seen: String::new(),
+            last_seen: String::new(),
+            last_colo: String::new(),
+            last_latency: None,
+            last_download_mb_s: None,
+            last_loss: None,
+            last_stability: None,
+            last_status: String::new(),
+            last_tested: String::new(),
+            ip_type: String::new(),
+            ip_version: 4,
+            success_count: 0,
+            fail_count: 0,
+        }
+    }
+
+    fn verified(group: &str, latency_ms: f64, speed_mb_s: f64) -> Verified {
+        Verified {
+            candidate: candidate("198.51.100.1"),
+            region: group.to_string(),
+            group: group.to_string(),
+            trace: speedtest::TraceProbe::default(),
+            latency: speedtest::LatencyProbe {
+                ok: true,
+                avg_ms: latency_ms,
+                loss_pct: 0.0,
+                ..Default::default()
+            },
+            download: Some(speedtest::DownloadProbe {
+                ok: true,
+                mb_s: speed_mb_s,
+                ..Default::default()
+            }),
+            stability: 100.0,
+            score: 0.0,
+            below_limit: false,
+        }
+    }
+
+    #[test]
+    fn selected_regions_are_delegated_to_the_shared_core() {
+        assert_eq!(
+            selected_regions(&request(&["all", "jp"])),
+            REGION_ORDER
+                .iter()
+                .map(|region| (*region).to_string())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            selected_regions(&request(&["jp", "de", "hk", "jp"])),
+            vec!["jp".to_string(), "hk".to_string(), "jp".to_string()]
+        );
+    }
+
+    #[test]
+    fn score_wrapper_matches_the_frozen_windows_formula() {
+        let item = verified("jp", 100.0, 10.0);
+        let score = score_for(&item, 1.0);
+        assert!((score - 92.5).abs() < 1e-9, "unexpected score: {score}");
+    }
+
+    #[test]
+    fn download_shortlist_keeps_fastest_latency_nodes_per_group() {
+        let items = vec![
+            verified("jp", 40.0, 1.0),
+            verified("jp", 10.0, 1.0),
+            verified("jp", 30.0, 1.0),
+            verified("hk", 20.0, 1.0),
+            verified("global", 5.0, 1.0),
+            verified("unknown", 1.0, 1.0),
+        ];
+        let jobs = select_download_jobs(&items, &["jp".to_string(), "hk".to_string()], 2);
+        assert_eq!(jobs, vec![1, 2, 3, 4, 5]);
+    }
 }

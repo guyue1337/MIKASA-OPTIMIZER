@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Minus, Square, X } from '@lucide/vue'
 import BrandMark from './BrandMark.vue'
 import { state } from '../store'
+import { isMacOS } from '../platform'
 
 async function minimize() {
   try { await getCurrentWindow().minimize() } catch { /* browser preview */ }
@@ -18,7 +19,7 @@ async function closeWindow() {
 </script>
 
 <template>
-  <header class="titlebar" data-tauri-drag-region>
+  <header class="titlebar" :class="{ 'titlebar--macos': isMacOS }" data-tauri-drag-region>
     <div class="title-left" data-tauri-drag-region>
       <BrandMark :size="23" />
       <span class="app-name">MIKASA OPTIMIZER</span>
@@ -26,7 +27,7 @@ async function closeWindow() {
       <span class="title-divider"></span>
       <span class="title-caption">Cloudflare 多地区 IP 优选工具</span>
     </div>
-    <div class="window-controls">
+    <div v-if="!isMacOS" class="window-controls">
       <button class="win-btn" title="最小化" @click="minimize"><Minus :size="15" /></button>
       <button class="win-btn" title="最大化" @click="toggleMaximize"><Square :size="12" /></button>
       <button class="win-btn close" title="关闭" @click="closeWindow"><X :size="15" /></button>
@@ -104,5 +105,14 @@ async function closeWindow() {
 .win-btn.close:hover {
   background: #c42b1c;
   color: #fff;
+}
+
+.titlebar--macos {
+  padding-left: 84px;
+  padding-right: 14px;
+}
+
+.titlebar--macos .title-left {
+  gap: 8px;
 }
 </style>

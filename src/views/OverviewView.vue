@@ -734,6 +734,12 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   overflow: hidden;
 }
 
+@media (max-height: 819px) {
+  html.platform-macos .overview-page {
+    overflow: visible;
+  }
+}
+
 .hero {
   position: relative;
   flex: 0 0 92px;

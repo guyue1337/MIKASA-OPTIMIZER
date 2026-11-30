@@ -1,10 +1,10 @@
 [package]
 name = "mikasa-optimizer"
-version = "1.0.9"
+version = "1.1.0"
 description = "三笠优选 - Cloudflare 多地区 IP 优选工具"
 authors = ["Mikasa Optimizer"]
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.90"
 default-run = "mikasa-optimizer"
 
 [lib]
@@ -30,10 +30,11 @@ base64 = "0.22"
 aes-gcm = "0.10"
 ipnet = "2"
 thiserror = "2"
-keyring = { version = "3", default-features = false, features = ["windows-native"] }
+keyring = { version = "3", default-features = false, features = ["windows-native", "apple-native"] }
 futures-util = "0.3"
 url = "2"
 regex = "1"
+mikasa-core = { path = "../crates/mikasa-core" }
 
 [profile.release]
 panic = "abort"

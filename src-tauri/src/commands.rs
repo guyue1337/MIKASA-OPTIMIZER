@@ -13,6 +13,21 @@ fn db_guard<'a>(state: &'a State<'_, AppState>) -> Result<std::sync::MutexGuard<
     state.db.lock().map_err(|e| format!("数据库忙: {e}"))
 }
 
+fn home_directory() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+}
+
 fn nonempty_lines(text: &str) -> usize {
     text.lines().filter(|line| {
         let value = line.trim();
@@ -907,8 +922,11 @@ pub fn clear_history(state: State<'_, AppState>, scope: String) -> Result<(), St
 #[tauri::command]
 pub fn backup_database(state: State<'_, AppState>, directory: Option<String>) -> Result<String, String> {
     let dir = directory.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
-        PathBuf::from(home).join("Documents").join("三笠优选备份").to_string_lossy().to_string()
+        home_directory()
+            .join("Documents")
+            .join("三笠优选备份")
+            .to_string_lossy()
+            .to_string()
     });
     let conn = db_guard(&state)?;
     db::backup_database(&conn, &dir)
@@ -1260,6 +1278,20 @@ pub fn open_data_dir(app: AppHandle) -> Result<String, String> {
     #[cfg(windows)]
     {
         std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开目录失败: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开目录失败: {e}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
             .arg(&dir)
             .spawn()
             .map_err(|e| format!("打开目录失败: {e}"))?;

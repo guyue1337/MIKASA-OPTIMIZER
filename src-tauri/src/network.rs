@@ -1,6 +1,7 @@
 use crate::db::now_text;
 use crate::models::NetworkInfo;
 use serde_json::Value;
+#[cfg(any(windows, target_os = "macos"))]
 use std::process::Command;
 use std::time::Duration;
 
@@ -48,6 +49,43 @@ fn proxy_hint() -> String {
         .any(|k| std::env::var(k).map(|v| !v.trim().is_empty()).unwrap_or(false));
     if env_proxy {
         return "检测到代理环境变量".to_string();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = Command::new("scutil").arg("--proxy").output() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let enabled = text.lines().any(|line| {
+                let line = line.trim();
+                let is_proxy_flag = line.starts_with("HTTPEnable")
+                    || line.starts_with("HTTPSEnable")
+                    || line.starts_with("SOCKSEnable")
+                    || line.starts_with("ProxyAutoConfigEnable");
+                is_proxy_flag
+                    && line
+                        .split(':')
+                        .nth(1)
+                        .map(|value| value.trim() == "1")
+                        .unwrap_or(false)
+            });
+            if enabled {
+                return "检测到 macOS 系统代理".to_string();
+            }
+        }
+        if let Ok(out) = Command::new("netstat").args(["-rn", "-f", "inet"]).output() {
+            let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            let tunnel_default_route = text.lines().any(|line| {
+                let mut fields = line.split_whitespace();
+                fields.next() == Some("default")
+                    && fields.any(|field| {
+                        field.starts_with("utun")
+                            || field.starts_with("ppp")
+                            || field.starts_with("tun")
+                    })
+            });
+            if tunnel_default_route {
+                return "检测到 TUN/虚拟网卡（可能影响测速）".to_string();
+            }
+        }
     }
     #[cfg(windows)]
     {

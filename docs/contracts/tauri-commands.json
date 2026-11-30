@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "generatedFrom": {
+    "branch": "feat/cross-platform",
+    "files": [
+      "src-tauri/src/lib.rs",
+      "src-tauri/src/commands.rs",
+      "src-tauri/src/scanner.rs"
+    ],
+    "sha256": {
+      "src-tauri/src/lib.rs": "799D07EAC5B438B007AC4669114D6191097F2BE43B8ABC5A4536E7A2A55D1C93",
+      "src-tauri/src/commands.rs": "90E3228EA32B9E817C1AAD389FAF93648CA45FC0628815D8ECA5AB6AB3A12DD4"
+    }
+  },
+  "commandCount": 62,
+  "commands": [
+    {"name": "get_bootstrap", "params": ["state"]},
+    {"name": "detect_network", "params": ["state", "force"]},
+    {"name": "get_dashboard", "params": ["state"]},
+    {"name": "get_settings", "params": ["state"]},
+    {"name": "save_settings", "params": ["app", "state", "settings"]},
+    {"name": "list_candidates", "params": ["state", "page", "page_size", "search", "region", "source"]},
+    {"name": "preview_file", "params": ["path"]},
+    {"name": "import_text", "params": ["state", "text", "default_port", "region", "source"]},
+    {"name": "import_file", "params": ["state", "path", "default_port", "region", "source"]},
+    {"name": "import_urls", "params": ["state", "urls", "default_port", "region", "source"]},
+    {"name": "community_source_list", "params": []},
+    {"name": "community_source_status", "params": ["state"]},
+    {"name": "community_fetch", "params": ["state", "source", "max_results"]},
+    {"name": "source_quality", "params": ["state"]},
+    {"name": "registry_sources", "params": []},
+    {"name": "registry_discover", "params": []},
+    {"name": "cloudflare_fetch", "params": ["state", "ipv4", "ipv6", "per_cidr"]},
+    {"name": "fofa_preview", "params": ["state", "regions"]},
+    {"name": "fofa_status", "params": ["state"]},
+    {"name": "save_fofa_config", "params": ["state", "email", "api_key"]},
+    {"name": "clear_fofa_config", "params": ["state"]},
+    {"name": "fofa_fetch", "params": ["state", "regions", "max_results"]},
+    {"name": "cm_status", "params": ["state"]},
+    {"name": "cm_fetch", "params": ["app", "state", "format"]},
+    {"name": "cm_save_config", "params": ["state", "auto_update", "interval_minutes"]},
+    {"name": "cm_preview", "params": ["state", "format"]},
+    {"name": "cm_clear", "params": ["state"]},
+    {"name": "list_url_sources", "params": ["state"]},
+    {"name": "add_url_source", "params": ["state", "url", "interval_minutes"]},
+    {"name": "remove_url_source", "params": ["state", "id"]},
+    {"name": "fetch_url_source", "params": ["state", "id"]},
+    {"name": "fetch_all_url_sources", "params": ["state"]},
+    {"name": "start_scan", "params": ["app", "state", "request"]},
+    {"name": "cancel_scan", "params": ["state"]},
+    {"name": "pause_scan", "params": ["state"]},
+    {"name": "resume_scan", "params": ["state"]},
+    {"name": "get_current_scan", "params": ["state"]},
+    {"name": "get_results", "params": ["state", "scan_id", "region"]},
+    {"name": "retest_ip", "params": ["state", "ip", "port"]},
+    {"name": "get_history", "params": ["state", "limit"]},
+    {"name": "delete_scan", "params": ["state", "scan_id"]},
+    {"name": "clear_history", "params": ["state", "scope"]},
+    {"name": "backup_database", "params": ["state", "directory"]},
+    {"name": "export_results", "params": ["state", "options"]},
+    {"name": "github_status", "params": ["state"]},
+    {"name": "save_github_config", "params": ["state", "token", "repo", "branch", "remote_dir"]},
+    {"name": "clear_github_token", "params": []},
+    {"name": "github_check", "params": ["state", "repo", "branch"]},
+    {"name": "github_upload", "params": ["state", "repo", "branch", "remote_dir", "scan_id", "options", "split_regions", "write_mode"]},
+    {"name": "get_github_history", "params": ["state"]},
+    {"name": "vault_status", "params": []},
+    {"name": "censys_status", "params": ["state"]},
+    {"name": "save_censys_config", "params": ["token"]},
+    {"name": "clear_censys_config", "params": []},
+    {"name": "censys_fetch", "params": ["state", "max_results"]},
+    {"name": "speed_source_probe", "params": ["state"]},
+    {"name": "speed_source_compare", "params": ["state", "ip", "port"]},
+    {"name": "speed_source_info", "params": ["state"]},
+    {"name": "app_info", "params": ["state"]},
+    {"name": "get_donation_qr", "params": ["kind"]},
+    {"name": "open_external_url", "params": ["url"]},
+    {"name": "open_data_dir", "params": ["app"]}
+  ],
+  "events": [
+    {
+      "name": "scan-progress",
+      "payload": "ScanProgress",
+      "fields": ["scanId", "status", "phase", "message", "tested", "total", "tcpOk", "httpsOk", "coloOk", "latencyOk", "downloadOk", "speedOk", "finalCount", "regionStats", "startedAt", "finishedAt", "tcpTested", "tcpPassed", "httpsTested", "httpsPassed", "latencyTested", "latencyPassed", "latencyEliminated", "downloadTested", "downloadPassed", "finalSelected"]
+    },
+    {
+      "name": "scan-log",
+      "payload": "ScanLogEvent",
+      "fields": ["scanId", "time", "level", "message"]
+    },
+    {
+      "name": "scan-finished",
+      "payload": "object",
+      "fields": ["scanId", "status", "count", "referenceCount", "error"]
+    },
+    {
+      "name": "cm-source-updated",
+      "payload": "CmFetchOutcome",
+      "fields": ["added", "updated", "total", "duplicates", "invalid", "count", "format", "dataUpdatedAt", "fetchedAt", "cacheUsed", "message", "formatDiff"]
+    },
+    {
+      "name": "url-sources-updated",
+      "payload": "object",
+      "fields": ["imported"]
+    }
+  ],
+  "jsonFields": {
+    "ScanRequest": ["regions", "perRegionTop", "downloadTopPerRegion", "port", "concurrency", "latencyLimitMs", "speedLimitMbS", "downloadSeconds", "minDownloadBytes", "latencyRounds", "stabilityRounds", "downloadThreads", "smartSupplement", "maxCandidates", "sourceFilter", "downloadUrl"],
+    "ScanResult": ["id", "scanId", "rank", "ip", "port", "region", "regionName", "colo", "latency", "jitter", "speedMbS", "speedMbps", "loss", "stability", "source", "status", "testedAt"],
+    "ExportOptions": ["scanId", "directory", "format", "region", "perRegionLimit", "minSpeedMbS", "maxLatencyMs", "includeSpeed", "includeLatency", "includeCity", "includeColo", "includeSource"],
+    "ExportOutcome": ["directory", "files", "count", "format"],
+    "ImportResult": ["added", "updated", "total", "preview", "sourceCounts"]
+  }
+}

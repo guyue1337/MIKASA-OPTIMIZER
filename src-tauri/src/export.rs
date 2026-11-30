@@ -1,7 +1,6 @@
 use crate::db;
 use crate::models::*;
 use rusqlite::Connection;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -10,253 +9,311 @@ pub struct ExportFile {
     pub content: String,
 }
 
-fn number_label(value: f64) -> String {
-    if (value - value.round()).abs() < 0.005 {
-        format!("{value:.0}")
-    } else {
-        format!("{value:.1}")
+fn home_directory() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
     }
 }
 
-fn txt_value(value: &str) -> String {
-    value.replace(['\r', '\n'], " ").trim().to_string()
-}
+#[cfg(test)]
+#[allow(dead_code)]
+mod legacy_export {
+    use super::*;
+    use std::collections::BTreeMap;
 
-fn txt_line(r: &ScanResult, options: &ExportOptions) -> String {
-    let mut line = format!("{}:{}#三笠优选", r.ip, r.port);
-    if options.include_city && !r.region_name.trim().is_empty() {
-        line.push_str(&format!(" | {}", txt_value(&r.region_name)));
-    }
-    if options.include_speed {
-        line.push_str(&format!(" | 下载 {:.2}MB/s", r.speed_mb_s));
-    }
-    if options.include_latency {
-        line.push_str(&format!(" | 延迟 {:.0}ms", r.latency));
-    }
-    if options.include_colo && !r.colo.trim().is_empty() {
-        line.push_str(&format!(" | {}", txt_value(&r.colo)));
-    }
-    if options.include_source && !r.source.trim().is_empty() {
-        line.push_str(&format!(" | {}", txt_value(&r.source)));
-    }
-    line
-}
-
-fn csv_escape(value: &str) -> String {
-    if value.contains(',') || value.contains('"') || value.contains('\n') {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_string()
-    }
-}
-
-fn csv_line(r: &ScanResult) -> String {
-    [
-        csv_escape(&r.ip),
-        r.port.to_string(),
-        csv_escape(&r.region_name),
-        csv_escape(&r.colo),
-        format!("{:.1}", r.latency),
-        format!("{:.2}", r.speed_mb_s),
-        format!("{:.1}", r.speed_mbps),
-        format!("{:.1}", r.loss),
-        format!("{:.1}", r.stability),
-        csv_escape(&r.source),
-        csv_escape(&r.tested_at),
-    ]
-    .join(",")
-}
-
-fn header(csv: bool) -> &'static str {
-    if csv {
-        "IP,端口,国家/城市,colo,平均延迟(ms),下载速度(MB/s),下载速度(Mbps),丢包率(%),稳定性(%),来源,测试时间\n"
-    } else {
-        ""
-    }
-}
-
-fn append_rows(content: &mut String, rows: &[&ScanResult], csv: bool, options: &ExportOptions) {
-    content.push_str(header(csv));
-    for row in rows {
-        if csv {
-            content.push_str(&csv_line(row));
+    fn number_label(value: f64) -> String {
+        if (value - value.round()).abs() < 0.005 {
+            format!("{value:.0}")
         } else {
-            content.push_str(&txt_line(row, options));
+            format!("{value:.1}")
         }
-        content.push('\n');
     }
-}
 
-fn filter_description(min_speed: f64, max_latency: f64) -> String {
-    let mut parts = Vec::new();
-    if min_speed > 0.0 {
-        parts.push(format!("速度 ≥ {} MB/s", number_label(min_speed)));
+    fn txt_value(value: &str) -> String {
+        value.replace(['\r', '\n'], " ").trim().to_string()
     }
-    if max_latency > 0.0 {
-        parts.push(format!("延迟 ≤ {} ms", number_label(max_latency)));
+
+    fn txt_line(r: &ScanResult, options: &ExportOptions) -> String {
+        let mut line = format!("{}:{}#三笠优选", r.ip, r.port);
+        if options.include_city && !r.region_name.trim().is_empty() {
+            line.push_str(&format!(" | {}", txt_value(&r.region_name)));
+        }
+        if options.include_speed {
+            line.push_str(&format!(" | 下载 {:.2}MB/s", r.speed_mb_s));
+        }
+        if options.include_latency {
+            line.push_str(&format!(" | 延迟 {:.0}ms", r.latency));
+        }
+        if options.include_colo && !r.colo.trim().is_empty() {
+            line.push_str(&format!(" | {}", txt_value(&r.colo)));
+        }
+        if options.include_source && !r.source.trim().is_empty() {
+            line.push_str(&format!(" | {}", txt_value(&r.source)));
+        }
+        line
     }
-    if parts.is_empty() {
-        String::new()
-    } else {
-        format!("（{}）", parts.join("、"))
+
+    fn csv_escape(value: &str) -> String {
+        if value.contains(',') || value.contains('"') || value.contains('\n') {
+            format!("\"{}\"", value.replace('"', "\"\""))
+        } else {
+            value.to_string()
+        }
     }
-}
 
-fn filtered_rows<'a>(all_results: &'a [ScanResult], options: &ExportOptions) -> Vec<&'a ScanResult> {
-    let min_speed = if options.min_speed_mb_s.is_finite() {
-        options.min_speed_mb_s.max(0.0)
-    } else {
-        0.0
-    };
-    let max_latency = if options.max_latency_ms.is_finite() {
-        options.max_latency_ms.max(0.0)
-    } else {
-        0.0
-    };
-    let region = options.region.trim();
-    let export_all = region.is_empty() || region.eq_ignore_ascii_case("all");
-    let export_global = region.eq_ignore_ascii_case("global");
-    let export_unknown = region.eq_ignore_ascii_case("unknown");
-    all_results
-        .iter()
-        .filter(|r| {
-            export_all
-                || if export_global {
-                    !REGION_ORDER.contains(&r.region.as_str()) && r.region != "unknown"
-                } else if export_unknown {
-                    r.region == "unknown"
-                } else {
-                    r.region == region
-                }
-        })
-        .filter(|r| min_speed <= 0.0 || r.speed_mb_s >= min_speed)
-        .filter(|r| max_latency <= 0.0 || r.latency <= max_latency)
-        .collect()
-}
+    fn csv_line(r: &ScanResult) -> String {
+        [
+            csv_escape(&r.ip),
+            r.port.to_string(),
+            csv_escape(&r.region_name),
+            csv_escape(&r.colo),
+            format!("{:.1}", r.latency),
+            format!("{:.2}", r.speed_mb_s),
+            format!("{:.1}", r.speed_mbps),
+            format!("{:.1}", r.loss),
+            format!("{:.1}", r.stability),
+            csv_escape(&r.source),
+            csv_escape(&r.tested_at),
+        ]
+        .join(",")
+    }
 
-fn speed_first(a: &&ScanResult, b: &&ScanResult) -> std::cmp::Ordering {
-    b.speed_mb_s
-        .partial_cmp(&a.speed_mb_s)
-        .unwrap_or(std::cmp::Ordering::Equal)
-        .then_with(|| {
-            a.latency
-                .partial_cmp(&b.latency)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .then_with(|| a.rank.cmp(&b.rank))
-}
+    fn header(csv: bool) -> &'static str {
+        if csv {
+            "IP,端口,国家/城市,colo,平均延迟(ms),下载速度(MB/s),下载速度(Mbps),丢包率(%),稳定性(%),来源,测试时间\n"
+        } else {
+            ""
+        }
+    }
 
-fn region_order_key(region: &str) -> (usize, &str) {
-    let index = REGION_ORDER
-        .iter()
-        .position(|key| *key == region)
-        .unwrap_or(match region {
-            "unknown" => 98,
-            _ => 97,
-        });
-    (index, region)
-}
+    fn append_rows(content: &mut String, rows: &[&ScanResult], csv: bool, options: &ExportOptions) {
+        content.push_str(header(csv));
+        for row in rows {
+            if csv {
+                content.push_str(&csv_line(row));
+            } else {
+                content.push_str(&txt_line(row, options));
+            }
+            content.push('\n');
+        }
+    }
 
-/// 先按地区分组，再在每个地区内按真实下载速度降序取前 N。
-/// per_region_limit = 0 时保留全部，但仍按地区和速度稳定排序。
-fn selected_rows<'a>(all_results: &'a [ScanResult], options: &ExportOptions) -> Vec<&'a ScanResult> {
-    let rows = filtered_rows(all_results, options);
-    let limit = options.per_region_limit;
-    if limit == 0 {
-        let mut rows = rows;
-        rows.sort_by(|a, b| {
+    fn filter_description(min_speed: f64, max_latency: f64) -> String {
+        let mut parts = Vec::new();
+        if min_speed > 0.0 {
+            parts.push(format!("速度 ≥ {} MB/s", number_label(min_speed)));
+        }
+        if max_latency > 0.0 {
+            parts.push(format!("延迟 ≤ {} ms", number_label(max_latency)));
+        }
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("（{}）", parts.join("、"))
+        }
+    }
+
+    fn filtered_rows<'a>(
+        all_results: &'a [ScanResult],
+        options: &ExportOptions,
+    ) -> Vec<&'a ScanResult> {
+        let min_speed = if options.min_speed_mb_s.is_finite() {
+            options.min_speed_mb_s.max(0.0)
+        } else {
+            0.0
+        };
+        let max_latency = if options.max_latency_ms.is_finite() {
+            options.max_latency_ms.max(0.0)
+        } else {
+            0.0
+        };
+        let region = options.region.trim();
+        let export_all = region.is_empty() || region.eq_ignore_ascii_case("all");
+        let export_global = region.eq_ignore_ascii_case("global");
+        let export_unknown = region.eq_ignore_ascii_case("unknown");
+        all_results
+            .iter()
+            .filter(|r| {
+                export_all
+                    || if export_global {
+                        !REGION_ORDER.contains(&r.region.as_str()) && r.region != "unknown"
+                    } else if export_unknown {
+                        r.region == "unknown"
+                    } else {
+                        r.region == region
+                    }
+            })
+            .filter(|r| min_speed <= 0.0 || r.speed_mb_s >= min_speed)
+            .filter(|r| max_latency <= 0.0 || r.latency <= max_latency)
+            .collect()
+    }
+
+    fn speed_first(a: &&ScanResult, b: &&ScanResult) -> std::cmp::Ordering {
+        b.speed_mb_s
+            .partial_cmp(&a.speed_mb_s)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                a.latency
+                    .partial_cmp(&b.latency)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.rank.cmp(&b.rank))
+    }
+
+    fn region_order_key(region: &str) -> (usize, &str) {
+        let index = REGION_ORDER
+            .iter()
+            .position(|key| *key == region)
+            .unwrap_or(match region {
+                "unknown" => 98,
+                _ => 97,
+            });
+        (index, region)
+    }
+
+    /// 先按地区分组，再在每个地区内按真实下载速度降序取前 N。
+    /// per_region_limit = 0 时保留全部，但仍按地区和速度稳定排序。
+    fn selected_rows<'a>(
+        all_results: &'a [ScanResult],
+        options: &ExportOptions,
+    ) -> Vec<&'a ScanResult> {
+        let rows = filtered_rows(all_results, options);
+        let limit = options.per_region_limit;
+        if limit == 0 {
+            let mut rows = rows;
+            rows.sort_by(|a, b| {
+                region_order_key(&a.region)
+                    .cmp(&region_order_key(&b.region))
+                    .then_with(|| speed_first(a, b))
+            });
+            return rows;
+        }
+
+        let mut grouped: BTreeMap<&str, Vec<&ScanResult>> = BTreeMap::new();
+        for row in rows {
+            grouped.entry(row.region.as_str()).or_default().push(row);
+        }
+        let mut selected = Vec::new();
+        for (_, mut group) in grouped {
+            group.sort_by(speed_first);
+            selected.extend(group.into_iter().take(limit));
+        }
+        selected.sort_by(|a, b| {
             region_order_key(&a.region)
                 .cmp(&region_order_key(&b.region))
                 .then_with(|| speed_first(a, b))
         });
-        return rows;
+        selected
     }
 
-    let mut grouped: BTreeMap<&str, Vec<&ScanResult>> = BTreeMap::new();
-    for row in rows {
-        grouped.entry(row.region.as_str()).or_default().push(row);
-    }
-    let mut selected = Vec::new();
-    for (_, mut group) in grouped {
-        group.sort_by(speed_first);
-        selected.extend(group.into_iter().take(limit));
-    }
-    selected.sort_by(|a, b| {
-        region_order_key(&a.region)
-            .cmp(&region_order_key(&b.region))
-            .then_with(|| speed_first(a, b))
-    });
-    selected
-}
-
-fn filter_file_suffix(options: &ExportOptions) -> String {
-    let min_speed = if options.min_speed_mb_s.is_finite() {
-        options.min_speed_mb_s.max(0.0)
-    } else {
-        0.0
-    };
-    let max_latency = if options.max_latency_ms.is_finite() {
-        options.max_latency_ms.max(0.0)
-    } else {
-        0.0
-    };
-    let mut parts = Vec::new();
-    if min_speed > 0.0 {
-        parts.push(format!("{}MBs以上", number_label(min_speed)));
-    }
-    if max_latency > 0.0 {
-        parts.push(format!("{}ms内", number_label(max_latency)));
-    }
-    if options.per_region_limit > 0 {
-        parts.push(format!("每地区前{}", options.per_region_limit));
-    }
-    if parts.is_empty() {
-        String::new()
-    } else {
-        format!("_{}", parts.join("_"))
+    fn filter_file_suffix(options: &ExportOptions) -> String {
+        let min_speed = if options.min_speed_mb_s.is_finite() {
+            options.min_speed_mb_s.max(0.0)
+        } else {
+            0.0
+        };
+        let max_latency = if options.max_latency_ms.is_finite() {
+            options.max_latency_ms.max(0.0)
+        } else {
+            0.0
+        };
+        let mut parts = Vec::new();
+        if min_speed > 0.0 {
+            parts.push(format!("{}MBs以上", number_label(min_speed)));
+        }
+        if max_latency > 0.0 {
+            parts.push(format!("{}ms内", number_label(max_latency)));
+        }
+        if options.per_region_limit > 0 {
+            parts.push(format!("每地区前{}", options.per_region_limit));
+        }
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("_{}", parts.join("_"))
+        }
     }
 }
 
 /// 单个地区只写一个文件；全部地区合并为一个文件。
 /// `region` 为空或 "all" 表示全部地区合并。
-pub fn build_export_files(conn: &Connection, options: &ExportOptions) -> Result<Vec<ExportFile>, String> {
+fn core_export_options(options: &ExportOptions) -> mikasa_core::models::ExportOptions {
+    mikasa_core::models::ExportOptions {
+        scan_id: options.scan_id.clone(),
+        directory: options.directory.clone(),
+        format: options.format.clone(),
+        region: options.region.clone(),
+        per_region_limit: options.per_region_limit,
+        min_speed_mb_s: options.min_speed_mb_s,
+        max_latency_ms: options.max_latency_ms,
+        include_speed: options.include_speed,
+        include_latency: options.include_latency,
+        include_city: options.include_city,
+        include_colo: options.include_colo,
+        include_source: options.include_source,
+    }
+}
+
+fn core_scan_results(results: &[ScanResult]) -> Vec<mikasa_core::models::ScanResult> {
+    results
+        .iter()
+        .map(|result| mikasa_core::models::ScanResult {
+            id: result.id,
+            scan_id: result.scan_id.clone(),
+            rank: result.rank,
+            ip: result.ip.clone(),
+            port: result.port,
+            region: result.region.clone(),
+            region_name: result.region_name.clone(),
+            colo: result.colo.clone(),
+            latency: result.latency,
+            jitter: result.jitter,
+            speed_mb_s: result.speed_mb_s,
+            speed_mbps: result.speed_mbps,
+            loss: result.loss,
+            stability: result.stability,
+            source: result.source.clone(),
+            status: result.status.clone(),
+            tested_at: result.tested_at.clone(),
+        })
+        .collect()
+}
+
+fn local_export_files(files: Vec<mikasa_core::export::ExportFile>) -> Vec<ExportFile> {
+    files
+        .into_iter()
+        .map(|file| ExportFile {
+            name: file.name,
+            content: file.content,
+        })
+        .collect()
+}
+
+pub fn build_export_files(
+    conn: &Connection,
+    options: &ExportOptions,
+) -> Result<Vec<ExportFile>, String> {
     let scan_id = if options.scan_id.trim().is_empty() {
         db::latest_scan_id(conn).ok_or_else(|| "还没有完成的扫描记录，请先执行优选".to_string())?
     } else {
         options.scan_id.trim().to_string()
     };
-    // 正式导出只包含全部达标的 IP；已完成测速但未达延迟/速度标准的参考结果绝不混入
-    let all_results: Vec<ScanResult> = db::list_results(conn, &scan_id, "all")?
-        .into_iter()
-        .filter(|r| r.status == "passed")
-        .collect();
-    if all_results.is_empty() {
-        return Err("该扫描没有同时满足延迟、下载速度与稳定性要求的 IP，不能生成正式优选文件".to_string());
-    }
-
-    let csv = options.format.eq_ignore_ascii_case("csv");
-    let ext = if csv { "csv" } else { "txt" };
-    let region = options.region.trim();
-    let export_all = region.is_empty() || region.eq_ignore_ascii_case("all");
-    let rows = selected_rows(&all_results, options);
-    if rows.is_empty() {
-        let region_label = if export_all { "全部地区" } else { region_name(region) };
-        let min_speed = options.min_speed_mb_s.max(0.0);
-        let max_latency = options.max_latency_ms.max(0.0);
-        return Err(format!(
-            "{}筛选后没有符合条件的 IP{}，请降低筛选条件或重新扫描",
-            region_label,
-            filter_description(min_speed, max_latency)
-        ));
-    }
-
-    let base_name = if export_all { "全部地区".to_string() } else { region_name(region).to_string() };
-    let mut content = String::new();
-    append_rows(&mut content, &rows, csv, options);
-    Ok(vec![ExportFile {
-        name: format!("{}{}.{ext}", base_name, filter_file_suffix(options)),
-        content,
-    }])
+    let all_results = db::list_results(conn, &scan_id, "all")?;
+    let files = mikasa_core::export::build_export_files_from_results(
+        &core_scan_results(&all_results),
+        &core_export_options(options),
+    )
+    .map_err(|error| error.message().to_string())?;
+    Ok(local_export_files(files))
 }
 
 /// GitHub 订阅使用固定的 ASCII 路径，避免中文文件名在脚本、CDN 和客户端里
@@ -266,65 +323,19 @@ pub fn build_github_files(
     options: &ExportOptions,
     split_regions: bool,
 ) -> Result<Vec<ExportFile>, String> {
-    let ext = if options.format.eq_ignore_ascii_case("csv") { "csv" } else { "txt" };
-    let mut files = Vec::new();
-
-    if split_regions {
-        for code in REGION_ORDER {
-            let mut regional = options.clone();
-            regional.region = code.to_string();
-            match build_export_files(conn, &regional) {
-                Ok(mut built) => {
-                    if let Some(mut file) = built.pop() {
-                        file.name = format!("{}/all.{ext}", code.to_ascii_uppercase());
-                        files.push(file);
-                    }
-                }
-                // 某个地区没有达标节点是正常情况，不应阻止其它地区上传。
-                Err(error) if error.contains("没有符合条件") => {}
-                Err(error) => return Err(error),
-            }
-        }
-        // 非首选地区也单独生成可订阅文件，避免用户只能下载到合并后的 all.txt。
-        for code in ["global", "unknown"] {
-            let mut regional = options.clone();
-            regional.region = code.to_string();
-            match build_export_files(conn, &regional) {
-                Ok(mut built) => {
-                    if let Some(mut file) = built.pop() {
-                        file.name = format!("{}/all.{ext}", code.to_ascii_uppercase());
-                        files.push(file);
-                    }
-                }
-                Err(error) if error.contains("没有符合条件") => {}
-                Err(error) => return Err(error),
-            }
-        }
-
-        let mut merged = options.clone();
-        merged.region = "all".to_string();
-        let mut all = build_export_files(conn, &merged)?;
-        if let Some(mut file) = all.pop() {
-            file.name = format!("all.{ext}");
-            files.push(file);
-        }
+    let scan_id = if options.scan_id.trim().is_empty() {
+        db::latest_scan_id(conn).ok_or_else(|| "还没有完成的扫描记录，请先执行优选".to_string())?
     } else {
-        let region = options.region.trim();
-        let mut built = build_export_files(conn, options)?;
-        if let Some(mut file) = built.pop() {
-            file.name = if region.is_empty() || region.eq_ignore_ascii_case("all") {
-                format!("all.{ext}")
-            } else {
-                format!("{}/all.{ext}", region.to_ascii_uppercase())
-            };
-            files.push(file);
-        }
-    }
-
-    if files.is_empty() {
-        return Err("没有符合筛选条件的 IP，无法生成 GitHub 订阅文件".to_string());
-    }
-    Ok(files)
+        options.scan_id.trim().to_string()
+    };
+    let all_results = db::list_results(conn, &scan_id, "all")?;
+    let files = mikasa_core::export::build_github_files_from_results(
+        &core_scan_results(&all_results),
+        &core_export_options(options),
+        split_regions,
+    )
+    .map_err(|error| error.message().to_string())?;
+    Ok(local_export_files(files))
 }
 
 pub fn write_exports(
@@ -343,8 +354,7 @@ pub fn write_exports(
         })
         .sum();
     let dir = if directory.trim().is_empty() {
-        let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
-        PathBuf::from(home).join("Documents").join("三笠优选导出")
+        home_directory().join("Documents").join("三笠优选导出")
     } else {
         PathBuf::from(directory)
     };
@@ -360,7 +370,12 @@ pub fn write_exports(
         directory: dir.to_string_lossy().to_string(),
         count: node_count,
         files: written,
-        format: if options.format.eq_ignore_ascii_case("csv") { "csv" } else { "txt" }.to_string(),
+        format: if options.format.eq_ignore_ascii_case("csv") {
+            "csv"
+        } else {
+            "txt"
+        }
+        .to_string(),
     })
 }
 
@@ -599,8 +614,14 @@ mod tests {
         };
 
         let split = build_github_files(&conn, &options, true).unwrap();
-        let global = split.iter().find(|file| file.name == "GLOBAL/all.txt").unwrap();
-        let unknown = split.iter().find(|file| file.name == "UNKNOWN/all.txt").unwrap();
+        let global = split
+            .iter()
+            .find(|file| file.name == "GLOBAL/all.txt")
+            .unwrap();
+        let unknown = split
+            .iter()
+            .find(|file| file.name == "UNKNOWN/all.txt")
+            .unwrap();
         assert!(global.content.contains("198.51.100.11:443"));
         assert!(!global.content.contains("198.51.100.12:443"));
         assert!(unknown.content.contains("198.51.100.12:443"));
@@ -671,6 +692,55 @@ mod tests {
         assert_eq!(node_display_name("hk", "HKG"), "香港");
         assert_eq!(node_display_name("tw", "TPE"), "台湾");
         assert_eq!(node_display_name("sg", "SIN"), "新加坡");
+    }
+
+    #[test]
+    fn windows_export_adapter_is_byte_equivalent_to_shared_core() {
+        let (conn, path) = temp_db();
+        seed(&conn);
+        seed_other_regions(&conn);
+        let options = ExportOptions {
+            scan_id: "scan-test".into(),
+            include_latency: true,
+            include_colo: true,
+            include_source: true,
+            per_region_limit: 1,
+            ..Default::default()
+        };
+        let local = build_export_files(&conn, &options).unwrap();
+        let core_results = core_scan_results(&db::list_results(&conn, "scan-test", "all").unwrap());
+        let shared = mikasa_core::export::build_export_files_from_results(
+            &core_results,
+            &core_export_options(&options),
+        )
+        .unwrap();
+        let local_pairs = local
+            .iter()
+            .map(|file| (file.name.clone(), file.content.clone()))
+            .collect::<Vec<_>>();
+        let shared_pairs = shared
+            .iter()
+            .map(|file| (file.name.clone(), file.content.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(local_pairs, shared_pairs);
+
+        let local_github = build_github_files(&conn, &options, true).unwrap();
+        let shared_github = mikasa_core::export::build_github_files_from_results(
+            &core_results,
+            &core_export_options(&options),
+            true,
+        )
+        .unwrap();
+        let local_pairs = local_github
+            .iter()
+            .map(|file| (file.name.clone(), file.content.clone()))
+            .collect::<Vec<_>>();
+        let shared_pairs = shared_github
+            .iter()
+            .map(|file| (file.name.clone(), file.content.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(local_pairs, shared_pairs);
+        let _ = std::fs::remove_file(path);
     }
 }
 

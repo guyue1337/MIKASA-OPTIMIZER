@@ -44,7 +44,7 @@ const defaultSettings: AppSettings = {
   autoDetectNetwork: true,
   autoRefreshSources: true,
   sourceRefreshMinutes: 60,
-  downloadUrl: 'https://speed.cloudflare.com/__down?bytes=104857600',
+  downloadUrl: 'https://speed.cloudflare.com/__down?bytes=99999999',
   backupDownloadUrl: 'https://speed.cloudflare.com/__down?bytes=52428800',
   speedSource: 'auto',
   backupSpeedSource: 'cloudflare',

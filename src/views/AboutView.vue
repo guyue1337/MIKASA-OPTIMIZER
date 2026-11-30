@@ -11,6 +11,7 @@ import {
 } from '@lucide/vue'
 import { api } from '../api'
 import { state } from '../store'
+import { isMacOS } from '../platform'
 import mikasaChild from '../assets/young-mikasa-rail.png'
 import sakuraBranch from '../assets/sakura-branch.svg'
 import wingsOfFreedom from '../assets/wings-of-freedom.svg'
@@ -85,7 +86,8 @@ onMounted(async () => {
       <article class="glass-card about-card">
         <div class="panel-head"><ShieldCheck :size="16" /><span>数据与隐私</span></div>
         <p>
-          FOFA API Key、GitHub Token 保存在 Windows 凭据管理器，不写入配置文件或日志。
+          FOFA API Key、GitHub Token 保存在
+          {{ isMacOS ? 'Apple 钥匙串（Keychain）' : 'Windows 凭据管理器' }}，不写入配置文件或日志。
           本地网络状态只显示省份与运营商，不显示公网 IP、街道、坐标或城市级详细位置。
         </p>
         <div class="data-path"><span>数据目录</span><code>{{ info.dataDir || '—' }}</code></div>
@@ -114,7 +116,7 @@ onMounted(async () => {
 
     <footer class="about-footer">
       <span><Info :size="12" />MIKASA OPTIMIZER · 本地运行，不上传测速结果</span>
-      <span>Windows 10 / 11 · x64</span>
+      <span>{{ isMacOS ? 'macOS 11+ · Universal' : 'Windows 10 / 11 · x64' }}</span>
     </footer>
   </div>
 </template>

@@ -16,6 +16,11 @@ function selectRow(row: ScanHistoryRow) {
   selected.value = row
 }
 
+function regionSummary(regions?: string[]) {
+  if (!regions?.length) return '—'
+  return Array.from(new Set(regions.filter(Boolean))).join(' · ')
+}
+
 async function load() {
   busy.value = true
   try {
@@ -106,7 +111,7 @@ onMounted(load)
           <span class="green">{{ row.finalCount }}</span>
           <span>{{ row.avgLatency ? row.avgLatency.toFixed(1) + ' ms' : '—' }}</span>
           <span>{{ row.avgSpeed ? row.avgSpeed.toFixed(2) + ' MB/s' : '—' }}</span>
-          <span class="regions">{{ row.regions?.join(' · ') || '—' }}</span>
+          <span class="regions" :title="regionSummary(row.regions)">{{ regionSummary(row.regions) }}</span>
           <span class="row-actions">
             <button class="link-btn" @click.stop="openScan(row.scanId)"><RotateCcw :size="11" />查看结果</button>
             <button class="link-btn danger" @click.stop="remove(row.scanId)"><Trash2 :size="11" />删除</button>
@@ -180,7 +185,7 @@ onMounted(load)
 .status.completed { color: #5dd596; background: rgba(48, 183, 116, 0.11); }
 .status.running { color: #d3b05d; background: rgba(198, 150, 53, 0.12); }
 .green { color: #5eda97; }
-.regions { color: #697b9e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.regions { display: block; max-width: 100%; color: #697b9e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-actions { display: flex; gap: 6px; }
 .link-btn { display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent; color: #8ea9e8; font-size: 9px; cursor: pointer; padding: 2px 3px; }
 .link-btn.danger { color: #c9828c; }

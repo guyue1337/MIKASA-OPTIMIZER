@@ -437,9 +437,9 @@ html[data-theme="light"] {
   --line: rgba(58, 83, 140, 0.14);
   --line-strong: rgba(58, 83, 140, 0.28);
   --text-0: #17233d;
-  --text-1: #35435f;
-  --text-2: #5c6a86;
-  --text-3: #7c89a2;
+  --text-1: #303e59;
+  --text-2: #4f5e79;
+  --text-3: #64718a;
   --shadow-blue: 0 14px 38px rgba(80, 108, 165, 0.13);
   background: var(--bg-0);
   color: var(--text-0);
@@ -1122,4 +1122,21 @@ html[data-theme="light"] .glass-card::before {
     padding-left: 14px;
     padding-right: 14px;
   }
+}
+
+/* macOS only: the native title bar overlays the webview and the system font
+   stack differs from Windows. These rules are scoped by a runtime class. */
+html.platform-macos {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+}
+
+html.platform-macos .mono {
+  font-family: "SF Mono", Menlo, Monaco, "Cascadia Code", monospace;
+}
+
+html.platform-macos body,
+html.platform-macos #app,
+html.platform-macos .app-shell {
+  height: 100vh;
+  height: 100dvh;
 }

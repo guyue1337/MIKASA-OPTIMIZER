@@ -14,8 +14,12 @@ dist-ssr
 artifacts/
 release/
 release-newrepo-*/
-mikasa-results/
 src-tauri/target/
+crates/*/target/
+android/.gradle/
+android/.kotlin/
+android/**/build/
+android/local.properties
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
@@ -28,8 +32,9 @@ $null
 *.tmp
 *.tmpdir/
 
-# Local private files
+# 打赏收款码原图与本地解密密钥不进入公开仓库
 private/
+.env.donation.local
 .env*.local
 
 # Editor directories and files
@@ -42,4 +47,3 @@ private/
 *.njsproj
 *.sln
 *.sw?
-

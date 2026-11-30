@@ -30,10 +30,12 @@ import {
 } from '@lucide/vue'
 import { api, isTauri } from '../api'
 import { state, refreshDashboard, refreshSourceStats, isScanActive } from '../store'
+import { isMacOS } from '../platform'
 import RegionFlag from '../components/RegionFlag.vue'
 import type { CensysStatus, CmRawPreview, CmSourceStatus, CommunitySourceInfo, FilePreview, FofaQueryPreview, FofaStatus, ImportResult, RegistryDiscovery, RegistrySource, SourceOverview, SourceQuality, UrlSource } from '../types'
 
 const message = useMessage()
+const credentialStoreLabel = isMacOS ? 'Apple 钥匙串' : 'Windows 凭据管理器'
 const tab = ref<'local' | 'url' | 'fofa' | 'cloudflare' | 'cm' | 'github' | 'censys' | 'community'>('local')
 const busy = ref(false)
 const pasteText = ref('')
@@ -147,7 +149,7 @@ async function saveCensys() {
   try {
     censysStatus.value = await api.saveCensysConfig(censysToken.value.trim())
     censysToken.value = ''
-    message.success('Censys Token 已保存到 Windows 凭据管理器')
+    message.success(`Censys Token 已保存到 ${credentialStoreLabel}`)
   } catch (error) {
     message.error(String(error))
   }
@@ -175,7 +177,7 @@ async function clearCensys() {
   try {
     await api.clearCensysConfig()
     censysStatus.value = { configured: false, tokenMasked: '', lastFetch: '', lastCount: 0, lastMessage: '' }
-    message.success('Censys Token 已从 Windows 凭据管理器删除')
+    message.success(`Censys Token 已从 ${credentialStoreLabel}删除`)
   } catch (error) {
     message.error(String(error))
   }
@@ -516,7 +518,7 @@ async function saveFofa() {
   try {
     fofaStatus.value = await api.saveFofaConfig(fofaEmail.value.trim(), fofaKey.value.trim())
     fofaKey.value = ''
-    message.success('FOFA 凭据已保存到 Windows 凭据管理器')
+    message.success(`FOFA 凭据已保存到 ${credentialStoreLabel}`)
     await previewFofa()
   } catch (error) {
     message.error(String(error))
@@ -627,19 +629,19 @@ function sourceLastUpdate(key: string) {
   if (key === 'cm') return cmStatus.value?.lastFetch || cmStatus.value?.dataUpdatedAt || row?.lastUpdate || '—'
   if (key === 'censys') return censysStatus.value.lastFetch || row?.lastUpdate || '—'
   if (key === 'url') {
-    const latest = urlSources.value
+    const stamps = urlSources.value
       .map((item) => item.lastFetch)
       .filter(Boolean)
       .sort()
-      .at(-1)
+    const latest = stamps[stamps.length - 1]
     return latest || row?.lastUpdate || '—'
   }
   if (key === 'community') {
-    const latest = communityStatus.value
+    const stamps = communityStatus.value
       .map((item) => item.lastUpdate)
       .filter(Boolean)
       .sort()
-      .at(-1)
+    const latest = stamps[stamps.length - 1]
     return latest || '—'
   }
   return row?.lastUpdate || '—'
@@ -1054,7 +1056,7 @@ onMounted(async () => {
         <div class="panel-head"><Search :size="16" /><span>FOFA API 配置</span></div>
         <div class="form-column">
           <label>FOFA 邮箱<input v-model="fofaEmail" placeholder="name@example.com" /></label>
-          <label>API Key<input v-model="fofaKey" type="password" placeholder="仅保存在 Windows 凭据管理器" /></label>
+          <label>API Key<input v-model="fofaKey" type="password" :placeholder="`仅保存在${credentialStoreLabel}`" /></label>
           <div class="status-line">
             <ShieldCheck :size="14" />
             <span>{{ fofaStatus.configured ? `已配置 ${fofaStatus.email} · ${fofaStatus.keyMasked}` : '尚未配置 FOFA 凭据' }}</span>
@@ -1185,7 +1187,7 @@ onMounted(async () => {
       <div class="glass-card panel">
         <div class="panel-head"><ShieldCheck :size="16" /><span>凭据与配额</span></div>
         <ul class="source-rules">
-          <li>Token 仅保存在 Windows 凭据管理器，不写入设置、数据库或日志。</li>
+          <li>Token 仅保存在 {{ credentialStoreLabel }}，不写入设置、数据库或日志。</li>
           <li>未配置或额度不足时只显示明确错误，不影响 CM、GitHub、Cloudflare 等其他来源。</li>
           <li>Censys 只提供候选 IP，实际地区和可用性必须由本机 TCP / HTTPS / CF-RAY / 下载测速验证。</li>
           <li>免费额度不是无限查询；每次只取前 25/50/100 条，避免无边界消耗 credits。</li>
@@ -1608,6 +1610,31 @@ onMounted(async () => {
 .registry-endpoints span { color: #8fa8d8; font-size: 9px; line-height: 1.4; word-break: break-all; }
 .registry-endpoints span.rejected { color: #d58b8b; }
 .registry-warnings { display: grid; gap: 4px; margin-top: 10px; color: #d8a66a; font-size: 9px; }
+html[data-theme="light"] .source-stat-table th,
+html[data-theme="light"] .quality-head { color: #45536d; }
+html[data-theme="light"] .stat-pill { color: #3f4f6b; background: rgba(79, 111, 232, 0.08); }
+html[data-theme="light"] .hint { color: #5a6880; }
+html[data-theme="light"] .form-column label,
+html[data-theme="light"] .inline-row label { color: #465672; }
+html[data-theme="light"] .muted { color: #5f6d87; }
+html[data-theme="light"] .query-row code { color: #41598c; }
+html[data-theme="light"] .drop-zone { background: rgba(79, 111, 232, 0.04); color: #5a6880; }
+html[data-theme="light"] .drop-zone span { color: #5f6d87; }
+html[data-theme="light"] .source-row { background: rgba(255, 255, 255, 0.72); }
+html[data-theme="light"] .community-metrics span { background: rgba(79, 111, 232, 0.06); color: #52617d; }
+html[data-theme="light"] .community-metrics b { color: #223252; }
+html[data-theme="light"] .community-meta { color: #5a6880; }
+html[data-theme="light"] .community-head strong { color: #223252; }
+html[data-theme="light"] .community-head span { color: #5f6d87; }
+html[data-theme="light"] .registry-summary { color: #5a6880; }
+html[data-theme="light"] .registry-row { background: rgba(255, 255, 255, 0.72); border-color: rgba(58, 83, 140, 0.14); }
+html[data-theme="light"] .registry-row strong { color: #223252; }
+html[data-theme="light"] .registry-row span,
+html[data-theme="light"] .registry-row em { color: #52617d; }
+html[data-theme="light"] .registry-endpoints { background: rgba(255, 255, 255, 0.7); }
+html[data-theme="light"] .quality-row { background: rgba(79, 111, 232, 0.05); color: #3f4f6b; }
+html[data-theme="light"] .quality-row b { color: #223252; }
+
 @media (max-width: 1150px) { .community-layout { grid-template-columns: 1fr; } .registry-body { grid-template-columns: 1fr; } }
 @media (max-width: 760px) { .community-grid { grid-template-columns: 1fr; } }
 </style>

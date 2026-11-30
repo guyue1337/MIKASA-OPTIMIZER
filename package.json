@@ -1,7 +1,10 @@
 {
   "name": "mikasa-optimizer",
   "private": true,
-  "version": "1.0.9",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -30,5 +33,3 @@
     "vue-tsc": "^3.3.14"
   }
 }
-
-
