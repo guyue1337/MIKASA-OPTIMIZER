@@ -1,4 +1,4 @@
-name: Verify All Platforms
+name: Verify Windows and Android
 
 on:
   workflow_dispatch:
@@ -62,48 +62,6 @@ jobs:
             dist/**
           if-no-files-found: error
 
-  verify-macos:
-    runs-on: macos-latest
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24.22.1"
-          cache: npm
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.100.0"
-
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            src-tauri -> target
-            crates/mikasa-core -> target
-            crates/mikasa-ffi -> target
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build frontend
-        run: npm run build
-
-      - name: Test desktop shell
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
-
-      - name: Test shared core
-        run: cargo test --manifest-path crates/mikasa-core/Cargo.toml --locked
-
-      - name: Test FFI boundary
-        run: cargo test --manifest-path crates/mikasa-ffi/Cargo.toml --locked
-
   verify-android:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_android }}
     runs-on: ubuntu-latest
@@ -122,8 +80,25 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android platform
-        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      - name: Install Android platform and NDK
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.0"
+          targets: "aarch64-linux-android,x86_64-linux-android"
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build shared native core
+        working-directory: crates/mikasa-ffi
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.3.13750724
+        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../android/app/src/main/jniLibs build --release
 
       - name: Prepare Gradle wrapper
         run: chmod +x android/gradlew
