@@ -4,7 +4,7 @@ Windows 与 Android 统一版本。
 
 ## 本次更新
 
-- Android 首个正式版：九页原生界面，与 Windows 共用 Rust 测速核心。
+- Android 首个正式版：九页原生界面，与 Windows 使用同一套测速逻辑。
 - 双端支持真实 TCP、HTTPS、colo、延迟与下载测速，结果可导出或上传 GitHub。
 - Windows 修复浅色主题、地区排名排序、导出与 GitHub 上传筛选。
 - 统一三笠深色主题，保留全部现有功能。

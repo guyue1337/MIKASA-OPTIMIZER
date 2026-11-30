@@ -8,11 +8,6 @@ on:
         required: false
         default: false
         type: boolean
-  push:
-    branches:
-      - main
-      - feat/cross-platform
-  pull_request:
 
 permissions:
   contents: read
@@ -64,7 +59,7 @@ jobs:
 
   verify-android:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_android }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     steps:

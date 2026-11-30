@@ -2,11 +2,6 @@ name: Windows Phase 0 Build
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-      - phase0-baseline
-  pull_request:
 
 permissions:
   contents: read
