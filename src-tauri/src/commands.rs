@@ -344,7 +344,7 @@ pub async fn community_fetch(
         };
     let fetched = seeds.len();
     let mut conn = db_guard(&state)?;
-    let result = db::insert_candidates(&mut conn, seeds)?;
+    let result = db::insert_candidates_replacing(&mut conn, seeds, &[key.clone()])?;
     let duplicates = fetched.saturating_sub(result.added);
     let status = if errors.is_empty() { "正常" } else { "部分成功" };
     let message = if errors.is_empty() {
@@ -399,7 +399,7 @@ pub async fn cloudflare_fetch(
     }
     let fetched = seeds.len();
     let mut conn = db_guard(&state)?;
-    let result = db::insert_candidates(&mut conn, seeds)?;
+    let result = db::insert_candidates_replacing(&mut conn, seeds, &["cloudflare".to_string()])?;
     record_import(&conn, "cloudflare", fetched, 0, &result);
     Ok(result)
 }
@@ -485,7 +485,8 @@ pub async fn fofa_fetch(
     .await?;
     let fetched = seeds.len();
     let mut conn = db_guard(&state)?;
-    let mut result = db::insert_candidates(&mut conn, seeds)?;
+    let mut result =
+        db::insert_candidates_replacing(&mut conn, seeds, &["fofa".to_string()])?;
     record_import(&conn, "fofa", fetched, 0, &result);
     result.source_counts.insert("FOFA请求数".to_string(), requests);
     Ok(result)
@@ -608,16 +609,25 @@ pub async fn fetch_all_url_sources(state: State<'_, AppState>) -> Result<Value, 
         let conn = db_guard(&state)?;
         db::list_url_sources(&conn)?
     };
-    let mut total_added = 0usize;
-    let mut total_updated = 0usize;
+    let port = state.settings.lock().map(|s| s.default_port).unwrap_or(443);
+    // 全量刷新：先收集所有订阅的本次结果，再一次性替换旧的 "url" 候选，
+    // 避免每次拉取只做合并导致候选池无限增长。单个链接失败不影响其他链接。
+    let mut all_seeds: Vec<db::CandidateSeed> = Vec::new();
+    let mut success: Vec<(i64, String, usize)> = Vec::new();
     let mut failed = 0usize;
     let mut messages = Vec::new();
     for item in list.into_iter().filter(|s| s.enabled) {
-        match fetch_url_source(state.clone(), item.id).await {
-            Ok(r) => {
-                total_added += r.added;
-                total_updated += r.updated;
-                messages.push(format!("[成功] {}: +{} / ~{}", item.url, r.added, r.updated));
+        match sources::fetch_url_text(&item.url, 8 * 1024 * 1024).await {
+            Ok(text) => {
+                let seeds = sources::parse_candidate_text(&text, port, "url", "");
+                if seeds.is_empty() {
+                    failed += 1;
+                    messages.push(format!("[失败] {}: 链接内容中没有有效 IP", item.url));
+                    continue;
+                }
+                let fetched = seeds.len();
+                all_seeds.extend(seeds);
+                success.push((item.id, item.url.clone(), fetched));
             }
             Err(e) => {
                 failed += 1;
@@ -625,6 +635,31 @@ pub async fn fetch_all_url_sources(state: State<'_, AppState>) -> Result<Value, 
             }
         }
     }
+    if all_seeds.is_empty() {
+        return Ok(json!({"added": 0, "updated": 0, "failed": failed, "messages": messages}));
+    }
+    let (total_added, total_updated) = {
+        let mut conn = db_guard(&state)?;
+        let result =
+            db::insert_candidates_replacing(&mut conn, all_seeds, &["url".to_string()])?;
+        let fetched: usize = success.iter().map(|(_, _, count)| *count).sum();
+        let duplicates = fetched.saturating_sub(result.added + result.updated);
+        let _ = db::record_source_import(
+            &conn,
+            "url",
+            fetched,
+            result.added,
+            duplicates,
+            0,
+            "正常",
+            "",
+        );
+        for (id, url, count) in &success {
+            let _ = db::update_url_source_status(&conn, *id, *count, "成功");
+            messages.push(format!("[成功] {url}: {count} 条"));
+        }
+        (result.added, result.updated)
+    };
     Ok(json!({"added": total_added, "updated": total_updated, "failed": failed, "messages": messages}))
 }
 
@@ -1163,7 +1198,7 @@ pub async fn censys_fetch(
     let (seeds, total) = sources::censys_search(&token, wanted).await?;
     let fetched = seeds.len();
     let mut conn = db_guard(&state)?;
-    let result = db::insert_candidates(&mut conn, seeds)?;
+    let result = db::insert_candidates_replacing(&mut conn, seeds, &["censys".to_string()])?;
     record_import(&conn, "censys", fetched, 0, &result);
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let _ = db::set_meta(

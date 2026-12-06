@@ -341,7 +341,11 @@ pub async fn refresh_into_state(state: &AppState, format: &str) -> Result<CmFetc
         let fetched_at = now_text();
         let (added, updated) = {
             let mut conn = state.db.lock().map_err(|_| "数据库忙".to_string())?;
-            let import = db::insert_candidates(&mut conn, parsed.seeds.clone())?;
+            let import = db::insert_candidates_replacing(
+                &mut conn,
+                parsed.seeds.clone(),
+                &["cm".to_string()],
+            )?;
             let tx = conn.transaction().map_err(|e| format!("开始 CM 数据事务失败: {e}"))?;
             for (ip, port, meta) in &parsed.records {
                 tx.execute(

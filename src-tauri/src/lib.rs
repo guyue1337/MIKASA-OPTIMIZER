@@ -192,11 +192,13 @@ fn spawn_url_refresher(app: tauri::AppHandle) {
         loop {
             ticker.tick().await;
             let state = app.state::<AppState>().inner().clone();
-            let due: Vec<(i64, String, u64)> = {
+            let (due, enabled_count): (Vec<(i64, String, u64)>, usize) = {
                 let Ok(conn) = state.db.lock() else { continue };
                 let Ok(list) = db::list_url_sources(&conn) else { continue };
-                list.into_iter()
-                    .filter(|s| s.enabled)
+                let enabled: Vec<_> = list.into_iter().filter(|s| s.enabled).collect();
+                let enabled_count = enabled.len();
+                let due = enabled
+                    .into_iter()
                     .filter(|s| {
                         if s.last_fetch.trim().is_empty() {
                             return true;
@@ -209,16 +211,17 @@ fn spawn_url_refresher(app: tauri::AppHandle) {
                         .unwrap_or(true)
                     })
                     .map(|s| (s.id, s.url, s.interval_minutes))
-                    .collect()
+                    .collect();
+                (due, enabled_count)
             };
             if due.is_empty() {
                 continue;
             }
-            let mut total = 0usize;
+            let port = state.settings.lock().map(|s| s.default_port).unwrap_or(443);
+            let mut pending: Vec<(i64, Vec<db::CandidateSeed>)> = Vec::new();
             for (id, url, _interval) in due {
                 match sources::fetch_url_text(&url, 8 * 1024 * 1024).await {
                     Ok(text) => {
-                        let port = state.settings.lock().map(|s| s.default_port).unwrap_or(443);
                         let seeds = sources::parse_candidate_text(&text, port, "url", "");
                         if seeds.is_empty() {
                             if let Ok(conn) = state.db.lock() {
@@ -226,30 +229,72 @@ fn spawn_url_refresher(app: tauri::AppHandle) {
                             }
                             continue;
                         }
-                        let inserted = if let Ok(mut conn) = state.db.lock() {
-                            db::insert_candidates(&mut conn, seeds)
-                        } else {
-                            Err("数据库忙".to_string())
-                        };
-                        match inserted {
-                            Ok(r) => {
-                                total += r.added + r.updated;
-                                if let Ok(conn) = state.db.lock() {
-                                    let _ = db::update_url_source_status(&conn, id, r.added + r.updated, "自动更新成功");
-                                }
-                            }
-                            Err(e) => {
-                                if let Ok(conn) = state.db.lock() {
-                                    let _ = db::update_url_source_status(&conn, id, 0, &format!("失败: {e}"));
-                                }
-                            }
-                        }
+                        pending.push((id, seeds));
                     }
                     Err(e) => {
                         if let Ok(conn) = state.db.lock() {
                             let _ = db::update_url_source_status(&conn, id, 0, &format!("失败: {e}"));
                         }
                     }
+                }
+            }
+            if pending.is_empty() {
+                continue;
+            }
+            // 所有启用的链接都在本轮刷新时，用两份数据整体替换旧的 url 候选；
+            // 否则按单链接合并，避免误删其他尚未到期的订阅数据。
+            let replace_all = pending.len() == enabled_count;
+            let mut total = 0usize;
+            let mut counts: Vec<(i64, usize)> = Vec::new();
+            if replace_all {
+                let combined: Vec<db::CandidateSeed> = pending
+                    .iter()
+                    .flat_map(|(_, seeds)| seeds.iter().cloned())
+                    .collect();
+                let inserted = if let Ok(mut conn) = state.db.lock() {
+                    db::insert_candidates_replacing(&mut conn, combined, &["url".to_string()])
+                } else {
+                    Err("数据库忙".to_string())
+                };
+                match inserted {
+                    Ok(r) => {
+                        total += r.added + r.updated;
+                        counts = pending
+                            .iter()
+                            .map(|(id, seeds)| (*id, seeds.len()))
+                            .collect();
+                    }
+                    Err(e) => {
+                        if let Ok(conn) = state.db.lock() {
+                            let _ =
+                                db::record_source_import(&conn, "url", 0, 0, 0, 0, "更新失败", &e);
+                        }
+                    }
+                }
+            } else {
+                for (id, seeds) in pending {
+                    let count = seeds.len();
+                    let inserted = if let Ok(mut conn) = state.db.lock() {
+                        db::insert_candidates(&mut conn, seeds)
+                    } else {
+                        Err("数据库忙".to_string())
+                    };
+                    match inserted {
+                        Ok(r) => {
+                            total += r.added + r.updated;
+                            counts.push((id, count));
+                        }
+                        Err(e) => {
+                            if let Ok(conn) = state.db.lock() {
+                                let _ = db::update_url_source_status(&conn, id, 0, &format!("失败: {e}"));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok(conn) = state.db.lock() {
+                for (id, count) in counts {
+                    let _ = db::update_url_source_status(&conn, id, count, "自动更新成功");
                 }
             }
             if total > 0 {

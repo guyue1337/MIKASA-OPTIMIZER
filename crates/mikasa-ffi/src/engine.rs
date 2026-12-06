@@ -100,6 +100,7 @@ struct Verified {
     trace: TraceProbe,
     latency: LatencyProbe,
     download: Option<DownloadProbe>,
+    stability: f64,
     below_limit: bool,
     score: f64,
 }
@@ -557,6 +558,7 @@ impl MikasaEngine {
                             trace: trace.clone(),
                             latency: latency.clone(),
                             download: None,
+                            stability: 100.0,
                             below_limit: !within_limit,
                             score: 0.0,
                         });
@@ -794,6 +796,123 @@ impl MikasaEngine {
             }
         }
 
+        // Phase 3.5: optional IP stability re-test. Only download-passing
+        // shortlist entries are probed; a failed sample never hides a usable IP.
+        if request.stability_rounds > 0 {
+            progress.phase = "stability".to_string();
+            progress.message = "正在复测稳定性".to_string();
+            progress.tested = progress.total;
+            emit_progress(&observer, &progress);
+            let mut by_region: std::collections::HashMap<String, Vec<usize>> =
+                std::collections::HashMap::new();
+            for (index, item) in verified.iter().enumerate() {
+                if item.download.as_ref().map(|probe| probe.ok).unwrap_or(false) {
+                    by_region.entry(item.region.clone()).or_default().push(index);
+                }
+            }
+            let mut stability_jobs: Vec<usize> = Vec::new();
+            for key in &regions {
+                if let Some(indices) = by_region.get_mut(key) {
+                    indices.sort_by(|left, right| {
+                        let left_speed = verified[*left]
+                            .download
+                            .as_ref()
+                            .map(|probe| probe.mb_s)
+                            .unwrap_or(0.0);
+                        let right_speed = verified[*right]
+                            .download
+                            .as_ref()
+                            .map(|probe| probe.mb_s)
+                            .unwrap_or(0.0);
+                        right_speed
+                            .partial_cmp(&left_speed)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    let take = (request.per_region_top.max(1) as usize + 4).min(indices.len());
+                    stability_jobs.extend(indices.iter().take(take).cloned());
+                }
+            }
+            let total_stability = stability_jobs.len();
+            if total_stability > 0 {
+                let extra_rounds = request.stability_rounds.min(4) as usize;
+                let short_duration = (duration / 3).clamp(3, 6);
+                let short_min = (min_bytes / 2).max(256 * 1024);
+                let stability_conc = ((request.concurrency / 10) as usize).clamp(2, 6);
+                let snapshot = verified.clone();
+                let primary = download_url.clone();
+                let mut stability_stream = stream::iter(stability_jobs.into_iter().map(|index| {
+                    let item = snapshot[index].clone();
+                    let primary = primary.clone();
+                    async move {
+                        let ip = match speedtest::parse_ip(&item.candidate.ip) {
+                            Ok(ip) => ip,
+                            Err(_) => return (index, 0.0),
+                        };
+                        let mut success = 0usize;
+                        let mut attempts = 0usize;
+                        if extra_rounds == 0 {
+                            return (index, 100.0);
+                        }
+                        let latency =
+                            speedtest::tcp_latency_probe(ip, item.candidate.port, 2, tcp_timeout)
+                                .await;
+                        attempts += 1;
+                        if latency.ok {
+                            success += 1;
+                        }
+                        for _ in 0..extra_rounds {
+                            let probe = speedtest::download_probe(
+                                ip,
+                                item.candidate.port,
+                                &primary,
+                                short_duration,
+                                short_min,
+                            )
+                            .await;
+                            attempts += 1;
+                            if probe.ok {
+                                success += 1;
+                            }
+                        }
+                        (
+                            index,
+                            if attempts == 0 {
+                                0.0
+                            } else {
+                                success as f64 / attempts as f64 * 100.0
+                            },
+                        )
+                    }
+                }))
+                .buffer_unordered(stability_conc);
+                let mut stability_done = 0usize;
+                while let Some((index, stability)) = stability_stream.next().await {
+                    if wait_or_cancelled(&control).await {
+                        return finish_cancelled(
+                            &self.state,
+                            &observer,
+                            &scan_id,
+                            &progress,
+                            stability_done,
+                        );
+                    }
+                    stability_done += 1;
+                    verified[index].stability = stability;
+                    progress.message =
+                        format!("稳定性复测：{stability_done}/{total_stability}");
+                    if stability_done % 3 == 0 || stability_done == total_stability {
+                        emit_progress(&observer, &progress);
+                    }
+                }
+                emit_log(
+                    &observer,
+                    &scan_id,
+                    "success",
+                    &format!("稳定性复测完成：{total_stability} 个候选"),
+                );
+            }
+        }
+
         // Phase 4: build final results.
         progress.phase = "finalize".to_string();
         progress.message = "正在计算评分、排序并保存结果".to_string();
@@ -869,7 +988,7 @@ impl MikasaEngine {
                     speed_mb_s: download.mb_s,
                     speed_mbps: download.mbps,
                     loss: item.latency.loss_pct,
-                    stability: 100.0,
+                    stability: item.stability,
                     source: item.candidate.sources.join("/"),
                     status: status.to_string(),
                     tested_at: now_text(),

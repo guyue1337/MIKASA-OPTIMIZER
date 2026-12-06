@@ -277,6 +277,16 @@ private fun ResultCard(
                     Modifier.weight(1f),
                 )
             }
+            Text(
+                text = "稳定性 " + (
+                    item.stabilityPercent?.let {
+                        String.format(Locale.US, "%.0f%%", it)
+                    } ?: "—"
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.text2,
+                maxLines = 1,
+            )
         }
     }
 }

@@ -194,15 +194,15 @@ pub fn load_settings(conn: &Connection) -> AppSettings {
         }
         let _ = set_meta(conn, "migrate.latency_default_v2", "1");
     }
-    // 迁移：稳定性复测在新版本中默认关闭。旧版 2 轮复测会把可用 IP 的
-    // 稳定性评分拉低到 50 以下，导致正式结果为空。保留字段供旧数据库兼容，
-    // 但一次性把旧默认值归零。
-    if get_meta(conn, "migrate.stability_disabled_v1").is_none() {
-        if settings.stability_rounds > 0 {
-            settings.stability_rounds = 0;
+    // 迁移：恢复 IP 延迟稳定性复测。旧版本曾一次性把所有用户的复测轮数归零；
+    // 现在默认 1 轮（保守值，明显弱于旧版的 2 轮），并在设置页提供 0-5 轮选择。
+    // 稳定性只做展示与参考，不参与 pass 判定，因此不会再把可用 IP 清空。
+    if get_meta(conn, "migrate.stability_reenable_v1").is_none() {
+        if settings.stability_rounds == 0 {
+            settings.stability_rounds = 1;
             let _ = save_settings(conn, &settings);
         }
-        let _ = set_meta(conn, "migrate.stability_disabled_v1", "1");
+        let _ = set_meta(conn, "migrate.stability_reenable_v1", "1");
     }
     // 迁移：旧版默认候选窗口为 1200，但实际受地区基础配额限制会变成 1020。
     // 用户明确要求深度测试窗口固定为 1024，只迁移旧默认值，保留用户自定义值。
@@ -240,9 +240,11 @@ fn classify_ip_type(sources_json: &str) -> &'static str {
     }
 }
 
-pub fn insert_candidates(conn: &mut Connection, seeds: Vec<CandidateSeed>) -> Result<ImportResult, String> {
-    let now = now_text();
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+fn upsert_candidates(
+    tx: &rusqlite::Transaction<'_>,
+    seeds: Vec<CandidateSeed>,
+    now: &str,
+) -> Result<(usize, usize, Vec<CandidatePreview>, BTreeMap<String, usize>), String> {
     let mut added = 0usize;
     let mut updated = 0usize;
     let mut unique: HashMap<String, CandidateSeed> = HashMap::new();
@@ -317,6 +319,69 @@ pub fn insert_candidates(conn: &mut Connection, seeds: Vec<CandidateSeed>) -> Re
             });
         }
     }
+    Ok((added, updated, preview, source_counts))
+}
+
+/// 删除只由 `scopes` 内来源贡献的候选。若一个 IP 同时来自其他来源
+/// （例如本地导入或其他社区源），则保留该行，等待本次 upsert 合并刷新。
+fn delete_candidates_scoped(
+    tx: &rusqlite::Transaction<'_>,
+    scopes: &std::collections::HashSet<&str>,
+) -> Result<usize, String> {
+    if scopes.is_empty() {
+        return Ok(0);
+    }
+    let stale: Vec<i64> = {
+        let mut stmt = tx
+            .prepare("SELECT id, sources FROM candidates")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        let mut stale = Vec::new();
+        for row in rows {
+            let (id, sources_json) = row.map_err(|e| e.to_string())?;
+            let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
+            if !sources.is_empty() && sources.iter().all(|source| scopes.contains(source.as_str())) {
+                stale.push(id);
+            }
+        }
+        stale
+    };
+    for id in &stale {
+        tx.execute("DELETE FROM candidates WHERE id=?1", params![id])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(stale.len())
+}
+
+pub fn insert_candidates(conn: &mut Connection, seeds: Vec<CandidateSeed>) -> Result<ImportResult, String> {
+    insert_candidates_with_scopes(conn, seeds, None)
+}
+
+/// 全量刷新某个来源时使用：先清掉该来源的旧候选，再写入本次拉取结果。
+/// 多个来源共享的 IP 不会被误删。
+pub fn insert_candidates_replacing(
+    conn: &mut Connection,
+    seeds: Vec<CandidateSeed>,
+    replace_scopes: &[String],
+) -> Result<ImportResult, String> {
+    insert_candidates_with_scopes(conn, seeds, Some(replace_scopes))
+}
+
+fn insert_candidates_with_scopes(
+    conn: &mut Connection,
+    seeds: Vec<CandidateSeed>,
+    replace_scopes: Option<&[String]>,
+) -> Result<ImportResult, String> {
+    let now = now_text();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if let Some(scopes) = replace_scopes {
+        let scope_set: std::collections::HashSet<&str> =
+            scopes.iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
+        delete_candidates_scoped(&tx, &scope_set)?;
+    }
+    let (added, updated, preview, source_counts) = upsert_candidates(&tx, seeds, &now)?;
     tx.commit().map_err(|e| e.to_string())?;
     let total = conn
         .query_row("SELECT COUNT(*) FROM candidates", [], |r| r.get::<_, i64>(0))
@@ -1354,6 +1419,68 @@ mod tests {
         assert_eq!(hk.final_count, 1);
         assert_eq!(us.final_count, 0, "speed_below must not be counted as usable");
         assert_eq!(de.final_count, 1, "non-preferred regions must remain visible");
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn replacing_scoped_source_preserves_shared_and_unrelated_candidates() {
+        let (mut conn, path) = temp_db();
+        insert_candidates(
+            &mut conn,
+            vec![
+                CandidateSeed {
+                    ip: "198.51.100.10".to_string(),
+                    port: 443,
+                    source: "url".to_string(),
+                    region: "hk".to_string(),
+                },
+                CandidateSeed {
+                    ip: "198.51.100.11".to_string(),
+                    port: 443,
+                    source: "url".to_string(),
+                    region: "hk".to_string(),
+                },
+                CandidateSeed {
+                    ip: "198.51.100.11".to_string(),
+                    port: 443,
+                    source: "cm".to_string(),
+                    region: "hk".to_string(),
+                },
+                CandidateSeed {
+                    ip: "198.51.100.12".to_string(),
+                    port: 443,
+                    source: "cm".to_string(),
+                    region: "jp".to_string(),
+                },
+            ],
+        )
+        .unwrap();
+
+        let imported = insert_candidates_replacing(
+            &mut conn,
+            vec![CandidateSeed {
+                ip: "198.51.100.13".to_string(),
+                port: 443,
+                source: "url".to_string(),
+                region: "us".to_string(),
+            }],
+            &["url".to_string()],
+        )
+        .unwrap();
+        assert_eq!(imported.added, 1);
+
+        let (rows, total) = list_candidates(&conn, 100, 0, "", "all", "all").unwrap();
+        assert_eq!(total, 3);
+        assert!(!rows.iter().any(|row| row.ip == "198.51.100.10"));
+        let shared = rows
+            .iter()
+            .find(|row| row.ip == "198.51.100.11")
+            .expect("shared candidate must be preserved");
+        assert!(shared.sources.iter().any(|source| source == "cm"));
+        assert!(rows.iter().any(|row| row.ip == "198.51.100.12"));
+        assert!(rows.iter().any(|row| row.ip == "198.51.100.13"));
+
         drop(conn);
         let _ = std::fs::remove_file(path);
     }

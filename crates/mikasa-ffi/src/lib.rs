@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn ffi_exposes_the_frozen_version_and_region_order() {
         let info = core_info();
-        assert_eq!(info.version, "1.1.0");
+        assert_eq!(info.version, "1.1.1");
         assert_eq!(
             info.region_order,
             vec!["hk", "tw", "jp", "sg", "kr", "fr", "us"]

@@ -38,7 +38,7 @@ const defaultSettings: AppSettings = {
   tcpTimeoutMs: 2500,
   httpsTimeoutMs: 8000,
   latencyRounds: 4,
-  stabilityRounds: 0,
+  stabilityRounds: 1,
   downloadThreads: 4,
   smartSupplement: true,
   autoDetectNetwork: true,

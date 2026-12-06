@@ -312,6 +312,7 @@ watch(
         <div class="detail-metrics">
           <div><span>平均延迟</span><strong>{{ detail.latency.toFixed(1) }} ms</strong></div>
           <div><span>抖动</span><strong>{{ detail.jitter.toFixed(1) }} ms</strong></div>
+          <div><span>稳定性</span><strong>{{ detail.stability.toFixed(0) }} %</strong></div>
           <div><span>实际下载</span><strong>{{ detail.speedMbS.toFixed(2) }} MB/s</strong></div>
           <div><span>换算 Mbps</span><strong>{{ detail.speedMbps.toFixed(1) }} Mbps</strong></div>
           <div><span>丢包率</span><strong>{{ detail.loss.toFixed(1) }} %</strong></div>

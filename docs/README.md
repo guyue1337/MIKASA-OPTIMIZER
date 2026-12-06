@@ -1,5 +1,6 @@
 # 文档索引
 
+- [项目交接与重装恢复手册](PROJECT_HANDOFF.md)
 - [使用说明](USAGE.md)
 - [GitHub 上传](GITHUB.md)
 - [FOFA 配置](FOFA.md)

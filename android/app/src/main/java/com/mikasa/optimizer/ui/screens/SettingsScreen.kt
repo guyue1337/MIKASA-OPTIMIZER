@@ -187,6 +187,12 @@ fun SettingsScreen(
                 onValueChange = { settings = settings.copy(downloadConcurrency = it) },
                 modifier = Modifier.fillMaxWidth(),
             )
+            IntField(
+                label = "稳定性复测轮次（0 = 关闭）",
+                value = settings.stabilityRounds,
+                onValueChange = { settings = settings.copy(stabilityRounds = it.coerceIn(0, 5)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
             InlineInfo("保存时由核心校验，Android 不自行改写排序或评分。")
         }
 

@@ -142,6 +142,7 @@ async function openData() {
           <label>TCP 超时（ms）<input v-model.number="form.tcpTimeoutMs" type="number" min="100" /></label>
           <label>HTTPS 超时（ms）<input v-model.number="form.httpsTimeoutMs" type="number" min="100" /></label>
           <label>TCP 延迟测试轮数<input v-model.number="form.latencyRounds" type="number" min="1" max="10" /></label>
+          <label title="对通过下载测速的 IP 追加短期复测，计算稳定性百分比。0 = 关闭；轮数越多越慢，稳定性只展示参考，不影响是否导出">稳定性复测轮数（0=关闭）<input v-model.number="form.stabilityRounds" type="number" min="0" max="5" /></label>
           <label title="同时下载测速的 IP 数量。1 = 单连接精准测速，最接近 v2rayN / CFData 的显示；数值越大扫描越快，但多个 IP 会分摊本机出口带宽">下载测速并发（1 = 精准）<input v-model.number="form.downloadThreads" type="number" min="1" max="32" /></label>
           <label>订阅刷新间隔（分钟）<input v-model.number="form.sourceRefreshMinutes" type="number" min="5" /></label>
           <label>日志等级

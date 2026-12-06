@@ -148,7 +148,14 @@ class MikasaFfiEngineBridge private constructor(
             var imported = 0
             var candidates = 0
             val failures = batch.failures.toMutableMap()
-            batch.results.forEach { result ->
+            // 全量刷新：先清空旧候选，再用本轮抓取结果整体覆盖，避免候选池无限增长。
+            // 只有至少一个来源成功时才清空，全部失败时保留旧数据。
+            val validResults = batch.results.filter { it.text.isNotBlank() }
+            var removed = 0u
+            if (validResults.isNotEmpty()) {
+                removed = runCatching { engine.clearCandidates() }.getOrDefault(0u)
+            }
+            validResults.forEach { result ->
                 runCatching {
                     val outcome = engine.importText(
                         text = result.text,
@@ -176,7 +183,7 @@ class MikasaFfiEngineBridge private constructor(
                     ScanLogEntry(
                         timestampEpochMs = System.currentTimeMillis(),
                         level = "success",
-                        message = "来源同步完成：$imported 个来源，新增 $candidates 个候选" +
+                        message = "来源同步完成：$imported 个来源，清理旧候选 $removed 条，新增 $candidates 个候选" +
                             if (failures.isEmpty()) "" else "；${failures.size} 个来源未配置或失败",
                     ),
                 )
@@ -235,7 +242,7 @@ class MikasaFfiEngineBridge private constructor(
                 downloadSeconds = request.downloadSeconds.toULong(),
                 minDownloadBytes = MIN_DOWNLOAD_BYTES.toULong(),
                 latencyRounds = LATENCY_ROUNDS.toUInt(),
-                stabilityRounds = 0u,
+                stabilityRounds = settings.stabilityRounds.coerceIn(0, 5).toUInt(),
                 downloadThreads = request.downloadConcurrency.toUInt(),
                 smartSupplement = true,
                 maxCandidates = settings.scanBudget.toUInt(),
@@ -307,6 +314,7 @@ class MikasaFfiEngineBridge private constructor(
                             downloadMbps = row.speedMbps,
                             lossPercent = row.lossPct,
                             score = row.score,
+                            stabilityPercent = row.stability,
                             status = row.status,
                         )
                     }
@@ -338,6 +346,7 @@ class MikasaFfiEngineBridge private constructor(
                 downloadTopPerRegion = json.optInt("downloadTopPerRegion", 30),
                 latencyLimitMs = json.optInt("latencyLimitMs", 1500),
                 downloadSeconds = json.optInt("downloadSeconds", 10),
+                stabilityRounds = json.optInt("stabilityRounds", 1),
                 downloadConcurrency = json.optInt("downloadThreads", 4),
                 scanBudget = json.optInt("maxCandidates", 1024),
                 downloadUrl = json.optString(
@@ -379,6 +388,7 @@ class MikasaFfiEngineBridge private constructor(
                 json.put("downloadTopPerRegion", settings.downloadTopPerRegion)
                 json.put("latencyLimitMs", settings.latencyLimitMs)
                 json.put("downloadSeconds", settings.downloadSeconds)
+                json.put("stabilityRounds", settings.stabilityRounds.coerceIn(0, 5))
                 json.put("downloadThreads", settings.downloadConcurrency)
                 json.put("maxCandidates", settings.scanBudget)
                 json.put("downloadUrl", settings.downloadUrl)

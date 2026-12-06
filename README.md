@@ -4,7 +4,7 @@ Windows 与 Android 桌面级 Cloudflare 多地区 IP 优选工具。
 
 真实 TCP、HTTPS、colo、延迟与下载测速，支持七地区筛选、结果导出、GitHub 订阅上传和历史复测。
 
-> 当前版本：`v1.1.0`
+> 当前发布：`v1.1.1`
 > 授权方式：非商业使用，禁止商用。
 
 ## 界面预览
@@ -33,9 +33,9 @@ Windows 与 Android 桌面级 Cloudflare 多地区 IP 优选工具。
 
 前往 [Releases](../../releases/latest) 下载：
 
-- `MIKASA_OPTIMIZER_1.1.0_x64_setup.exe`：Windows 安装版，安装到当前用户目录，不需要管理员权限。
-- `MIKASA_OPTIMIZER_1.1.0_x64_portable.zip`：Windows 便携版，解压后双击 `三笠优选.exe`。
-- `MIKASA_OPTIMIZER_1.1.0_android.apk`：Android 安装包。
+- `MIKASA_OPTIMIZER_1.1.1_x64_setup.exe`：Windows 安装版，安装到当前用户目录，不需要管理员权限。
+- `MIKASA_OPTIMIZER_1.1.1_x64_portable.zip`：Windows 便携版，解压后双击 `三笠优选.exe`。
+- `MIKASA_OPTIMIZER_1.1.1_android.apk`：Android 安装包。
 
 **Windows 系统要求**
 
@@ -133,6 +133,10 @@ Cloudflare Anycast 受本地网络、时段和线路影响，软件只展示真�
 - FOFA、GitHub、Censys 凭据保存在系统凭据存储中。
 - 历史记录保存在本地数据库，不上传服务器。
 - GitHub 上传只上传你确认的测速结果文件。
+
+## 开发与交接
+
+构建环境、目录结构、扫描流水线、重装系统前的备份清单和恢复步骤见 [项目交接与重装恢复手册](docs/PROJECT_HANDOFF.md)。
 
 ## 许可证
 

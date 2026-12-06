@@ -75,7 +75,7 @@ impl Default for AppSettings {
             tcp_timeout_ms: 2500,
             https_timeout_ms: 8000,
             latency_rounds: 4,
-            stability_rounds: 0,
+            stability_rounds: 1,
             download_threads: 4,
             smart_supplement: true,
             auto_detect_network: true,

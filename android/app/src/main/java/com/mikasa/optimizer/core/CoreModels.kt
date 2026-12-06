@@ -59,6 +59,7 @@ data class ScanRequest(
     val concurrency: Int = 64,
     val perRegionTop: Int = 30,
     val latencyLimitMs: Int = 1500,
+    val stabilityRounds: Int = 1,
     val downloadSeconds: Int = 10,
     val downloadConcurrency: Int = 4,
     val minDownloadMbps: Double = 1.0,
@@ -91,6 +92,7 @@ data class ScanResultItem(
     val downloadMbps: Double? = null,
     val lossPercent: Double? = null,
     val score: Double? = null,
+    val stabilityPercent: Double? = null,
     val status: String,
 )
 
@@ -111,6 +113,7 @@ data class AppSettings(
     val downloadTopPerRegion: Int = 30,
     val latencyLimitMs: Int = 1500,
     val downloadSeconds: Int = 10,
+    val stabilityRounds: Int = 1,
     val downloadConcurrency: Int = 4,
     val scanBudget: Int = 1024,
     val downloadUrl: String = "https://speed.cloudflare.com/__down?bytes=99999999",
