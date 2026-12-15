@@ -13,6 +13,7 @@ import type {
   ScanResult,
   ScanHistoryRow,
   SourceOverview,
+  UpdateCheckResult,
 } from './types'
 
 export type ViewKey =
@@ -60,6 +61,7 @@ const defaultSettings: AppSettings = {
   githubDefaultBranch: 'main',
   githubRemoteDir: 'mikasa-results',
   customColoMap: '',
+  autoCheckUpdates: true,
   autoUploadAfterScan: false,
 }
 
@@ -100,9 +102,16 @@ export const state = reactive({
   results: [] as ScanResult[],
   selectedScanId: '',
   history: [] as ScanHistoryRow[],
+  update: {
+    status: 'idle' as 'idle' | 'checking' | 'done' | 'error',
+    info: null as UpdateCheckResult | null,
+    error: '',
+    checkedAt: '',
+  },
 })
 
 let listenersReady = false
+let updateCheckPromise: Promise<UpdateCheckResult | null> | null = null
 
 function emptyRegionStats(region: RegionInfo): RegionStats {
   return {
@@ -154,6 +163,11 @@ export async function initApp() {
     if (state.settings.autoDetectNetwork) {
       void refreshNetwork(false)
     }
+    if (state.settings.autoCheckUpdates) {
+      window.setTimeout(() => {
+        void checkForUpdates({ silent: true })
+      }, 900)
+    }
     await attachListeners()
   } catch (error) {
     state.initError = String(error)
@@ -195,6 +209,33 @@ export async function refreshNetwork(force = true) {
   } finally {
     state.networkLoading = false
   }
+}
+
+export async function checkForUpdates(options: { silent?: boolean } = {}) {
+  if (!isTauri()) {
+    if (!options.silent) throw new Error('请在桌面应用中检查更新')
+    return null
+  }
+  if (updateCheckPromise) return updateCheckPromise
+  state.update.status = 'checking'
+  state.update.error = ''
+  updateCheckPromise = (async () => {
+    try {
+      const info = await api.checkForUpdate()
+      state.update.info = info
+      state.update.status = 'done'
+      state.update.checkedAt = info.checkedAt || new Date().toISOString()
+      return info
+    } catch (error) {
+      state.update.status = 'error'
+      state.update.error = String(error)
+      if (!options.silent) throw error
+      return null
+    } finally {
+      updateCheckPromise = null
+    }
+  })()
+  return updateCheckPromise
 }
 
 export async function refreshDashboard() {

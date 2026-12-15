@@ -257,9 +257,9 @@ onMounted(async () => {
   border-radius: 99px;
   background: rgba(96, 119, 226, 0.12);
   color: #a9b9f2;
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
 }
 
@@ -319,7 +319,7 @@ onMounted(async () => {
 .stage-desc {
   margin: 11px 0 0;
   color: #8999bd;
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.05em;
 }
 
@@ -339,7 +339,7 @@ onMounted(async () => {
   border-radius: 99px;
   background: rgba(15, 23, 52, 0.56);
   color: #93a3c8;
-  font-size: 8.5px;
+  font-size: 11px;
   backdrop-filter: blur(6px);
 }
 
@@ -358,7 +358,7 @@ onMounted(async () => {
   bottom: 14px;
   z-index: 3;
   color: rgba(163, 177, 210, 0.62);
-  font-size: 8.5px;
+  font-size: 11px;
   letter-spacing: 0.06em;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55);
 }
@@ -410,7 +410,7 @@ onMounted(async () => {
   gap: 8px;
   margin-bottom: 9px;
   color: var(--text-0);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -419,8 +419,8 @@ onMounted(async () => {
 .about-card p {
   margin: 0;
   color: var(--text-2);
-  font-size: 10px;
-  line-height: 1.85;
+  font-size: 12px;
+  line-height: 1.8;
 }
 
 .feature-tags {
@@ -435,7 +435,7 @@ onMounted(async () => {
   border: 1px solid var(--line);
   border-radius: 5px;
   color: var(--text-2);
-  font-size: 8.5px;
+  font-size: 11px;
 }
 
 .data-path {
@@ -443,7 +443,7 @@ onMounted(async () => {
   gap: 8px;
   margin-top: 8px;
   color: var(--text-3);
-  font-size: 8.5px;
+  font-size: 11px;
 }
 
 .data-path span { flex-shrink: 0; }
@@ -468,8 +468,8 @@ onMounted(async () => {
   align-items: flex-start;
   gap: 6px;
   color: var(--text-2);
-  font-size: 9.5px;
-  line-height: 1.55;
+  font-size: 11.5px;
+  line-height: 1.65;
 }
 
 .about-card li svg {
@@ -484,7 +484,7 @@ onMounted(async () => {
   gap: 6px;
   margin-top: 11px;
   color: #c48cb9;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .about-footer {
@@ -492,7 +492,7 @@ onMounted(async () => {
   justify-content: space-between;
   padding: 0 2px 2px;
   color: var(--text-3);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .about-footer span {

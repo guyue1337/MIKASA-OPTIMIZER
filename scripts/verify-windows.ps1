@@ -73,20 +73,16 @@ Invoke-External 'npm run build' 'npm' @('run', 'build')
 Invoke-External 'cargo test' 'cargo' @('test', '--manifest-path', 'src-tauri/Cargo.toml', '--locked')
 
 if (-not $SkipBundle) {
-    Invoke-External 'tauri build (nsis + msi)' 'npm' @(
-        'run', 'tauri', 'build', '--', '--bundles', 'nsis,msi'
+    Invoke-External 'tauri build (nsis)' 'npm' @(
+        'run', 'tauri', 'build', '--', '--bundles', 'nsis'
     )
 }
 
 $nsis = @(Get-ChildItem -LiteralPath 'src-tauri\target\release\bundle\nsis' -Filter '*.exe' -ErrorAction SilentlyContinue)
-$msi = @(Get-ChildItem -LiteralPath 'src-tauri\target\release\bundle\msi' -Filter '*.msi' -ErrorAction SilentlyContinue)
 
 if (-not $SkipBundle) {
     if ($nsis.Count -eq 0) {
         throw "No NSIS installer found under src-tauri\target\release\bundle\nsis"
-    }
-    if ($msi.Count -eq 0) {
-        throw "No MSI installer found under src-tauri\target\release\bundle\msi"
     }
 }
 
@@ -98,7 +94,6 @@ $summary = @(
     "rustc: $($versions.rustc)"
     "cargo: $($versions.cargo)"
     "NSIS: $($nsis.Count)"
-    "MSI: $($msi.Count)"
     "Log: $logPath"
 )
 $summary | Out-File -LiteralPath (Join-Path $outDir 'summary.txt') -Encoding utf8

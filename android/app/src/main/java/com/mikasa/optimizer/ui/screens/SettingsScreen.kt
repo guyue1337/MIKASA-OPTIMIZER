@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,11 +24,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.mikasa.optimizer.core.AppSettings
+import com.mikasa.optimizer.core.AndroidUpdateManager
+import com.mikasa.optimizer.core.AndroidUpdateState
 import com.mikasa.optimizer.core.MikasaEngineBridge
 import com.mikasa.optimizer.core.displayMessage
 import com.mikasa.optimizer.security.CredentialKeys
@@ -47,9 +54,13 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     bridge: MikasaEngineBridge,
     secureStore: SecureCredentialStore,
-    darkTheme: Boolean,
-    onThemeChange: (Boolean) -> Unit,
     onMessage: (String) -> Unit,
+    updateManager: AndroidUpdateManager,
+    updateState: AndroidUpdateState,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onOpenReleasePage: () -> Unit,
+    onAutoCheckChange: (Boolean) -> Unit,
 ) {
     val palette = Mikasa.palette
     val scope = rememberCoroutineScope()
@@ -57,6 +68,30 @@ fun SettingsScreen(
     var githubToken by remember { mutableStateOf("") }
     var fofaKey by remember { mutableStateOf("") }
     var censysKey by remember { mutableStateOf("") }
+    val updateInfo = updateState.info
+    val updateAvailable = updateInfo?.hasUpdate == true
+    val updateBadge = when {
+        updateState.checking -> "检查中"
+        updateState.error.isNotBlank() -> "检查失败"
+        updateAvailable -> "发现 v${updateInfo?.latestVersion}"
+        updateInfo != null -> "已是最新"
+        else -> "未检查"
+    }
+    val updateBadgeTone = when {
+        updateState.error.isNotBlank() -> palette.pink
+        updateAvailable -> palette.cyan
+        updateInfo != null -> palette.green
+        else -> palette.text3
+    }
+    val updateNotes = updateInfo?.notes
+        .orEmpty()
+        .lineSequence()
+        .map { it.replace(Regex("^[#>*\\-\\s]+"), "").replace("`", "").trim() }
+        .filter { it.isNotBlank() }
+        .take(3)
+        .joinToString(" · ")
+    val downloadedReady = updateState.downloadedPath.isNotBlank() &&
+        updateState.downloadProgress == 100
 
     LaunchedEffect(secureStore) {
         githubToken = secureStore.get(CredentialKeys.GITHUB_TOKEN).orEmpty()
@@ -77,24 +112,122 @@ fun SettingsScreen(
         )
 
         MikasaCard {
-            SectionTitle("外观", "默认夜间主题")
-            SettingSwitch(
-                title = "深色主题",
-                detail = "关闭后切换为完整浅色主题",
-                checked = darkTheme,
-                onCheckedChange = {
-                    onThemeChange(it)
-                    settings = settings.copy(theme = if (it) "dark" else "light")
-                },
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.blue.copy(alpha = 0.06f), RoundedCornerShape(9.dp))
-                    .padding(horizontal = 11.dp, vertical = 8.dp),
+            SectionTitle("软件更新", "GitHub Releases")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                InlineInfo("Android 遵循系统字体缩放与触控尺寸，不复制桌面窗口缩放。")
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = "当前版本",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.text2,
+                    )
+                    Text(
+                        text = "v${com.mikasa.optimizer.BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.text0,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = "最新版本",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.text2,
+                    )
+                    Text(
+                        text = updateInfo?.let { "v${it.latestVersion}" } ?: "—",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (updateAvailable) palette.cyan else palette.text0,
+                    )
+                }
+                StatusPill(updateBadge, updateBadgeTone)
             }
+            if (updateAvailable && updateNotes.isNotBlank()) {
+                InlineInfo(updateNotes)
+            }
+            if (updateState.error.isNotBlank()) {
+                InlineInfo(updateState.error)
+            } else if (updateInfo != null && !updateAvailable) {
+                InlineInfo("当前已是最新版本，更新检查不会上传任何本地数据。")
+            } else if (updateInfo == null && !updateState.checking) {
+                InlineInfo("启动时会自动访问 GitHub Releases 比对版本。")
+            }
+            if (updateState.downloading) {
+                val progress = updateState.downloadProgress.coerceIn(0, 100)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.blue.copy(alpha = 0.14f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress / 100f)
+                            .height(6.dp)
+                            .background(palette.blueBright),
+                    )
+                }
+                InlineInfo(
+                    if (updateState.downloadProgress >= 0) {
+                        "正在下载官方安装包：$progress%"
+                    } else {
+                        "正在连接 GitHub 下载官方安装包…"
+                    },
+                )
+            }
+            if (updateAvailable && updateInfo?.apkUrl != null) {
+                WinPrimaryButton(
+                    text = when {
+                        updateState.downloading && updateState.downloadProgress >= 0 ->
+                            "正在下载 ${updateState.downloadProgress}%"
+                        updateState.downloading -> "正在下载…"
+                        downloadedReady -> "安装已下载更新"
+                        else -> "下载并安装更新"
+                    },
+                    icon = Icons.Outlined.SystemUpdateAlt,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !updateState.downloading,
+                    onClick = onDownloadUpdate,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                WinGhostButton(
+                    text = if (updateState.checking) "检查中…" else "立即检查",
+                    icon = Icons.Outlined.Refresh,
+                    modifier = Modifier.weight(1f),
+                    enabled = !updateState.checking,
+                    onClick = onCheckUpdate,
+                )
+                WinGhostButton(
+                    text = "打开发布页",
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenReleasePage,
+                )
+            }
+            SettingSwitch(
+                title = "启动时自动检测更新",
+                detail = "仅比对 GitHub Releases 版本，不自动上传本地数据",
+                checked = updateState.autoCheckEnabled,
+                onCheckedChange = onAutoCheckChange,
+            )
+            InlineInfo(
+                "Android 更新由应用内下载，并交给系统安装器确认；" +
+                    "初次安装未知来源更新时需在系统设置中允许。",
+            )
         }
 
         MikasaCard {

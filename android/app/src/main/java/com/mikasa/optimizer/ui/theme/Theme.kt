@@ -5,7 +5,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -72,30 +71,6 @@ private val DarkPalette = MikasaPalette(
     pink = WinPink,
 )
 
-private val LightPalette = MikasaPalette(
-    isDark = false,
-    bg0 = LightBg0,
-    bg1 = LightBg1,
-    bg2 = LightBg2,
-    panel = Color(0xD6FFFFFF),
-    panel2 = Color(0xEBF7FAFF),
-    panelSolid = Color.White,
-    line = LightLine,
-    lineStrong = LightLineStrong,
-    text0 = LightText0,
-    text1 = LightText1,
-    text2 = LightText2,
-    text3 = LightText3,
-    blue = LightPrimary,
-    blueBright = WinBlue,
-    violet = Color(0xFF7A5CF0),
-    cyan = Color(0xFF0E9BB5),
-    green = Color(0xFF1F9D63),
-    amber = Color(0xFFB7791F),
-    red = Color(0xFFC2384E),
-    pink = Color(0xFFD6538F),
-)
-
 val LocalMikasaPalette = staticCompositionLocalOf { DarkPalette }
 
 object Mikasa {
@@ -135,36 +110,6 @@ private val DarkColors = darkColorScheme(
     surfaceContainerHighest = Color(0xFF121D35),
     surfaceContainerLow = Color(0xFF080E1C),
     surfaceContainerLowest = Color(0xFF050A14),
-)
-
-private val LightColors = lightColorScheme(
-    primary = LightPrimary,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE4EAFF),
-    onPrimaryContainer = Color(0xFF22347A),
-    secondary = Color(0xFF0E7C93),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDDF6FA),
-    onSecondaryContainer = Color(0xFF0B5A6B),
-    tertiary = Color(0xFF7A5CF0),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFEDE6FF),
-    onTertiaryContainer = Color(0xFF3C2A8A),
-    background = LightBg0,
-    onBackground = LightText0,
-    surface = LightBg2,
-    onSurface = LightText0,
-    surfaceVariant = LightBg1,
-    onSurfaceVariant = LightText2,
-    outline = LightLineStrong,
-    outlineVariant = LightLine,
-    error = Color(0xFFC2384E),
-    onError = Color.White,
-    surfaceContainer = Color(0xFFF3F7FE),
-    surfaceContainerHigh = Color(0xFFF7FAFF),
-    surfaceContainerHighest = Color.White,
-    surfaceContainerLow = Color(0xFFEDF2FA),
-    surfaceContainerLowest = Color.White,
 )
 
 private val MikasaTypography = Typography(
@@ -256,14 +201,10 @@ private val MikasaShapes = Shapes(
 )
 
 @Composable
-fun MikasaTheme(
-    darkTheme: Boolean = true,
-    content: @Composable () -> Unit,
-) {
-    val palette = if (darkTheme) DarkPalette else LightPalette
-    CompositionLocalProvider(LocalMikasaPalette provides palette) {
+fun MikasaTheme(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalMikasaPalette provides DarkPalette) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+            colorScheme = DarkColors,
             typography = MikasaTypography,
             shapes = MikasaShapes,
             content = content,

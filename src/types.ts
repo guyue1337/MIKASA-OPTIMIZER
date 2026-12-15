@@ -39,7 +39,22 @@ export interface AppSettings {
   githubDefaultBranch: string
   githubRemoteDir: string
   customColoMap: string
+  autoCheckUpdates: boolean
   autoUploadAfterScan: boolean
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  releaseUrl: string
+  releaseName: string
+  publishedAt: string
+  notes: string
+  downloadUrl: string | null
+  downloadName: string | null
+  downloadSize: number | null
+  checkedAt: string
 }
 
 export interface NetworkInfo {

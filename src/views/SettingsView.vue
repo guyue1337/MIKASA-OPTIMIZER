@@ -1,9 +1,25 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Bell, Database, Gauge, Globe, MonitorCog, RotateCcw, Save, ScanLine, Signal, Timer } from '@lucide/vue'
+import {
+  ArrowRight,
+  Bell,
+  CloudDownload,
+  Database,
+  Download,
+  Gauge,
+  Globe,
+  MonitorCog,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ScanLine,
+  Signal,
+  Timer,
+} from '@lucide/vue'
 import { api } from '../api'
-import { state, refreshDashboard, isScanActive } from '../store'
+import { state, refreshDashboard, isScanActive, checkForUpdates } from '../store'
+import AppSelect from '../components/AppSelect.vue'
 import type { AppSettings, SpeedSourceCompare, SpeedSourceProbe } from '../types'
 
 const message = useMessage()
@@ -16,6 +32,86 @@ const probing = ref(false)
 const compareIp = ref('')
 const compare = ref<SpeedSourceCompare | null>(null)
 const comparing = ref(false)
+const downloadTopOptions = [
+  { label: '前 20 个', value: 20 },
+  { label: '前 30 个', value: 30 },
+  { label: '前 50 个', value: 50 },
+  { label: '前 100 个', value: 100 },
+  { label: '全部', value: 0 },
+]
+const uiScaleOptions = [
+  { label: '自动（推荐）', value: 'auto' },
+  { label: '100%', value: '1' },
+  { label: '110%', value: '1.1' },
+  { label: '125%', value: '1.25' },
+  { label: '150%', value: '1.5' },
+  { label: '175%', value: '1.75' },
+  { label: '200%', value: '2' },
+]
+const logLevelOptions = [
+  { label: 'error', value: 'error' },
+  { label: 'warn', value: 'warn' },
+  { label: 'info', value: 'info' },
+  { label: 'debug', value: 'debug' },
+]
+const speedSourceOptions = [
+  { label: '自动选择', value: 'auto' },
+  { label: 'Cloudflare 官方', value: 'cloudflare' },
+  { label: 'CM 提供', value: 'cm' },
+  { label: '移动专属', value: 'mobile' },
+  { label: '手动输入', value: 'custom' },
+]
+const backupSpeedSourceOptions = speedSourceOptions.slice(1)
+const updateChecking = computed(() => state.update.status === 'checking')
+const updateInfo = computed(() => state.update.info)
+const updateAvailable = computed(() => Boolean(updateInfo.value?.hasUpdate))
+const updateBadge = computed(() => {
+  if (state.update.status === 'checking') return { label: '检查中', tone: 'checking' }
+  if (state.update.status === 'error') return { label: '检查失败', tone: 'error' }
+  if (updateAvailable.value) return { label: `发现 v${updateInfo.value?.latestVersion}`, tone: 'available' }
+  if (state.update.status === 'done') return { label: '已是最新', tone: 'latest' }
+  return { label: '未检查', tone: 'idle' }
+})
+const updateNotes = computed(() => {
+  const raw = updateInfo.value?.notes || ''
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[#>*\-\s]+/, '').replace(/[*`]/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(' · ')
+})
+const lastCheckedText = computed(() => {
+  if (!state.update.checkedAt) return '尚未检查'
+  const date = new Date(state.update.checkedAt)
+  if (Number.isNaN(date.getTime())) return state.update.checkedAt
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+})
+
+async function runUpdateCheck() {
+  try {
+    const info = await checkForUpdates()
+    if (info?.hasUpdate) message.success(`发现新版本 v${info.latestVersion}`)
+    else message.success('当前已是最新版本')
+  } catch (error) {
+    message.error(String(error))
+  }
+}
+
+async function openUpdateUrl(url?: string | null) {
+  if (!url) return
+  try {
+    await api.openExternalUrl(url)
+  } catch (error) {
+    message.error(String(error))
+  }
+}
 
 async function runProbe() {
   probing.value = true
@@ -55,10 +151,12 @@ async function save() {
     return
   }
   busy.value = true
+  const shouldCheckUpdates = form.autoCheckUpdates && !state.settings.autoCheckUpdates
   try {
     const saved = await api.saveSettings({ ...form })
     Object.assign(state.settings, saved)
     await refreshDashboard()
+    if (shouldCheckUpdates) void checkForUpdates({ silent: true })
     message.success('设置已保存')
   } catch (error) {
     message.error(String(error))
@@ -104,24 +202,10 @@ async function openData() {
           <label>并发数量<input v-model.number="form.concurrency" type="number" min="1" max="512" /></label>
           <label>每地区保留数量<input v-model.number="form.perRegionTop" type="number" min="1" max="500" /></label>
           <label title="每个地区只把 TCP 延迟最快的前 N 个候选送进下载测速；全部 = 不限制，速度会慢一些">每地区测速数量
-            <select v-model.number="form.downloadTopPerRegion">
-              <option :value="20">前 20 个</option>
-              <option :value="30">前 30 个</option>
-              <option :value="50">前 50 个</option>
-              <option :value="100">前 100 个</option>
-              <option :value="0">全部</option>
-            </select>
+            <AppSelect v-model.number="form.downloadTopPerRegion" :options="downloadTopOptions" aria-label="每地区测速数量" />
           </label>
           <label title="自动会根据窗口大小和系统 DPI 缩放；2K / 4K 屏幕建议保持自动，保存后立即生效">界面缩放
-            <select v-model="form.uiScale">
-              <option value="auto">自动（推荐）</option>
-              <option value="1">100%</option>
-              <option value="1.1">110%</option>
-              <option value="1.25">125%</option>
-              <option value="1.5">150%</option>
-              <option value="1.75">175%</option>
-              <option value="2">200%</option>
-            </select>
+            <AppSelect v-model="form.uiScale" :options="uiScaleOptions" aria-label="界面缩放" />
           </label>
           <label>TCP 延迟上限（ms）<input v-model.number="form.latencyLimitMs" type="number" min="1" /></label>
           <label>下载速度下限（MB/s）<input v-model.number="form.speedLimitMbS" type="number" step="0.1" min="0" /></label>
@@ -146,9 +230,7 @@ async function openData() {
           <label title="同时下载测速的 IP 数量。1 = 单连接精准测速，最接近 v2rayN / CFData 的显示；数值越大扫描越快，但多个 IP 会分摊本机出口带宽">下载测速并发（1 = 精准）<input v-model.number="form.downloadThreads" type="number" min="1" max="32" /></label>
           <label>订阅刷新间隔（分钟）<input v-model.number="form.sourceRefreshMinutes" type="number" min="5" /></label>
           <label>日志等级
-            <select v-model="form.logLevel">
-              <option value="error">error</option><option value="warn">warn</option><option value="info">info</option><option value="debug">debug</option>
-            </select>
+            <AppSelect v-model="form.logLevel" :options="logLevelOptions" aria-label="日志等级" />
           </label>
         </div>
         <label class="field-line">主测速地址<input v-model="form.downloadUrl" placeholder="https://speed.cloudflare.com/__down?bytes=99999999" /></label>
@@ -161,21 +243,10 @@ async function openData() {
         <div class="panel-head"><Signal :size="16" /><span>测速源</span></div>
         <div class="field-grid">
           <label>主测速源
-            <select v-model="form.speedSource">
-              <option value="auto">自动选择</option>
-              <option value="cloudflare">Cloudflare 官方</option>
-              <option value="cm">CM 提供</option>
-              <option value="mobile">移动专属</option>
-              <option value="custom">手动输入</option>
-            </select>
+            <AppSelect v-model="form.speedSource" :options="speedSourceOptions" aria-label="主测速源" />
           </label>
           <label>备用测速源
-            <select v-model="form.backupSpeedSource">
-              <option value="cloudflare">Cloudflare 官方</option>
-              <option value="cm">CM 提供</option>
-              <option value="mobile">移动专属</option>
-              <option value="custom">手动输入</option>
-            </select>
+            <AppSelect v-model="form.backupSpeedSource" :options="backupSpeedSourceOptions" aria-label="备用测速源" />
           </label>
         </div>
         <label class="field-line">手动测速地址<input v-model="form.customSpeedUrl" placeholder="https://example.com/__down?bytes=99999999" /></label>
@@ -227,6 +298,50 @@ async function openData() {
         </div>
         <button class="btn-ghost data-btn" @click="openData"><Database :size="13" />打开数据目录</button>
       </section>
+
+      <section class="glass-card settings-card update-settings-card">
+        <div class="panel-head update-head">
+          <span class="panel-title"><CloudDownload :size="16" /><span>软件更新</span></span>
+          <span class="update-badge" :class="updateBadge.tone"><i></i>{{ updateBadge.label }}</span>
+        </div>
+        <div class="update-compare" :class="{ available: updateAvailable, error: state.update.status === 'error' }">
+          <div class="update-version">
+            <span>当前版本</span>
+            <strong>v{{ state.version }}</strong>
+          </div>
+          <ArrowRight class="update-arrow" :size="16" />
+          <div class="update-version">
+            <span>最新版本</span>
+            <strong>{{ updateInfo ? `v${updateInfo.latestVersion}` : '—' }}</strong>
+          </div>
+          <div class="update-status-copy">
+            <strong v-if="updateAvailable">新版本已发布</strong>
+            <strong v-else-if="state.update.status === 'error'">检查更新失败</strong>
+            <strong v-else-if="state.update.status === 'done'">当前已是最新版本</strong>
+            <strong v-else-if="state.update.status === 'checking'">正在连接 GitHub Releases…</strong>
+            <strong v-else>尚未检查更新</strong>
+            <em v-if="updateAvailable && updateNotes">{{ updateNotes }}</em>
+            <em v-else-if="state.update.error">{{ state.update.error }}</em>
+            <em v-else>更新源：github.com/guyue1337/MIKASA-OPTIMIZER</em>
+          </div>
+        </div>
+        <div class="update-actions">
+          <button class="btn-ghost" :disabled="updateChecking" @click="runUpdateCheck">
+            <RefreshCw :size="13" :class="{ spinning: updateChecking }" />
+            {{ updateChecking ? '检查中…' : '立即检查' }}
+          </button>
+          <button v-if="updateAvailable" class="btn-primary update-open" @click="openUpdateUrl(updateInfo?.releaseUrl)">
+            <Download :size="13" />前往下载
+          </button>
+        </div>
+        <label class="switch-item update-switch">
+          <input v-model="form.autoCheckUpdates" type="checkbox" />
+          <span><strong>启动时自动检测更新</strong><em>仅访问 GitHub Releases 比对版本，不上传任何本地数据</em></span>
+        </label>
+        <p class="update-foot">
+          上次检查：{{ lastCheckedText }}{{ updateInfo?.downloadName ? ` · 安装包 ${updateInfo.downloadName}` : '' }}
+        </p>
+      </section>
     </div>
 
     <div class="settings-footer">
@@ -248,57 +363,128 @@ async function openData() {
   border-radius: 10px;
   background: rgba(242, 199, 135, 0.07);
   color: #e6b56b;
-  font-size: 10px;
+  font-size: 11.5px;
 }
 
 .settings-lock span { flex: 1; }
-.unit-note { margin: 0; color: var(--text-3, #7a89a5); font-size: 9px; line-height: 1.6; }
+.unit-note { margin: 0; color: var(--text-3, #7a89a5); font-size: 11px; line-height: 1.6; }
 .header-actions { display: flex; gap: 8px; }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-width: 0; }
 .settings-grid > * { min-width: 0; }
 .settings-card { padding: 17px; display: flex; flex-direction: column; gap: 11px; }
-.panel-head { display: flex; align-items: center; gap: 8px; color: #dbe5ff; font-size: 12px; font-weight: 700; }
+.panel-head { display: flex; align-items: center; gap: 8px; color: #dbe5ff; font-size: 13px; font-weight: 700; }
 .panel-head svg { color: #8ea9ff; }
 .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-.field-grid label, .field-line { display: flex; flex-direction: column; gap: 5px; color: #8290ae; font-size: 9.5px; }
-.field-grid input, .field-grid select, .field-line input, .field-line textarea { min-height: 32px; border: 1px solid var(--line); border-radius: 6px; outline: none; background: rgba(5, 10, 23, 0.68); color: #c8d6f1; padding: 0 8px; font-size: 10px; }
+.field-grid label, .field-line { display: flex; flex-direction: column; gap: 5px; color: #8290ae; font-size: 11.5px; }
+.field-grid input, .field-line input, .field-line textarea { min-height: 34px; border: 1px solid var(--line); border-radius: 6px; outline: none; background: rgba(5, 10, 23, 0.68); color: #c8d6f1; padding: 0 9px; font-size: 12px; }
+.field-grid :deep(.app-select__trigger) { min-height: 34px; padding: 0 9px; border-radius: 6px; font-size: 12px; }
 .field-line textarea { min-height: 65px; padding: 8px; resize: vertical; font-family: var(--mono); line-height: 1.5; }
 .switch-row { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
-.switch-item { display: flex; align-items: flex-start; gap: 8px; color: #8b9abb; font-size: 10px; }
+.switch-item { display: flex; align-items: flex-start; gap: 8px; color: #8b9abb; font-size: 11.5px; }
 .switch-item input { margin-top: 2px; accent-color: #6d8cff; }
 .switch-item span { display: flex; flex-direction: column; gap: 3px; }
 .switch-item strong { color: #acbcdc; font-weight: 500; }
-.switch-item em { color: #5a6986; font-size: 8.5px; font-style: normal; }
+.switch-item em { color: #5a6986; font-size: 11px; font-style: normal; }
 .data-btn { width: fit-content; margin-top: 4px; }
 .probe-list, .compare-result { display: flex; flex-direction: column; gap: 5px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: rgba(5, 10, 23, 0.5); }
-.probe-row { display: grid; grid-template-columns: 74px 96px 1fr; gap: 8px; align-items: center; font-size: 9.5px; color: #7f8dad; }
+.probe-row { display: grid; grid-template-columns: 80px 108px 1fr; gap: 8px; align-items: center; font-size: 11px; color: #7f8dad; }
 .probe-name { color: #b7c6e4; }
 .probe-state { font-family: var(--mono); }
 .probe-state.ok { color: #48cf9d; }
 .probe-state.bad { color: #ef8a7c; }
-.probe-meta { font-family: var(--mono); font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.probe-meta { font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compare-box { display: flex; flex-direction: column; gap: 7px; padding-top: 4px; border-top: 1px solid var(--line); }
-.compare-note { color: #6d7c9b; font-size: 9px; }
-.settings-footer { display: flex; justify-content: space-between; padding: 2px 2px 0; color: #586682; font-size: 9px; }
+.compare-note { color: #6d7c9b; font-size: 11px; }
+.settings-footer { display: flex; justify-content: space-between; gap: 16px; padding: 2px 2px 0; color: #586682; font-size: 11px; }
 .settings-footer span { display: flex; align-items: center; gap: 5px; }
 
-html[data-theme="light"] .field-grid label,
-html[data-theme="light"] .field-line { color: #43526e; }
-html[data-theme="light"] .switch-item { color: #465672; }
-html[data-theme="light"] .switch-item strong { color: #223252; }
-html[data-theme="light"] .switch-item em { color: #5f6d87; }
-html[data-theme="light"] .unit-note { color: #5f6d87; }
-html[data-theme="light"] .settings-footer { color: #5f6d87; }
-html[data-theme="light"] .probe-row { color: #52617d; }
-html[data-theme="light"] .probe-name { color: #2c3b57; }
-html[data-theme="light"] .compare-note { color: #5f6d87; }
-html[data-theme="light"] .probe-list,
-html[data-theme="light"] .compare-result { background: rgba(79, 111, 232, 0.05); }
-html[data-theme="light"] .settings-lock { color: #8a5a12; background: rgba(245, 185, 69, 0.12); border-color: rgba(197, 139, 34, 0.28); }
+.update-settings-card { grid-column: 1 / -1; }
+.update-head { justify-content: space-between; }
+.panel-title { display: inline-flex; align-items: center; gap: 8px; }
+.panel-title svg { color: #8ea9ff; }
+.update-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid rgba(108, 133, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(88, 114, 210, 0.08);
+  color: #8d9cc0;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.update-badge i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.update-badge.latest {
+  border-color: rgba(54, 211, 153, 0.24);
+  background: rgba(54, 211, 153, 0.09);
+  color: #66e0b0;
+}
+.update-badge.available {
+  border-color: rgba(111, 141, 255, 0.42);
+  background: linear-gradient(100deg, rgba(91, 125, 255, 0.2), rgba(255, 139, 199, 0.14));
+  color: #e6edff;
+}
+.update-badge.checking { color: #91b2ff; }
+.update-badge.error {
+  border-color: rgba(248, 113, 113, 0.25);
+  background: rgba(248, 113, 113, 0.08);
+  color: #f5a3a3;
+}
+.update-compare {
+  display: grid;
+  grid-template-columns: 130px 22px 130px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(7, 14, 32, 0.5);
+}
+.update-compare.available {
+  border-color: rgba(111, 141, 255, 0.32);
+  background: linear-gradient(105deg, rgba(65, 102, 232, 0.16), rgba(137, 84, 224, 0.1));
+}
+.update-compare.error { border-color: rgba(248, 113, 113, 0.2); }
+.update-version { display: flex; flex-direction: column; gap: 4px; }
+.update-version span { color: #7483a5; font-size: 11px; }
+.update-version strong {
+  color: #eff4ff;
+  font-size: 21px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.update-arrow { color: #586b9a; }
+.update-status-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 14px;
+  border-left: 1px dashed rgba(112, 139, 255, 0.14);
+}
+.update-status-copy strong { color: #bdcbea; font-size: 12px; font-weight: 600; }
+.update-status-copy em {
+  color: #7180a2;
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.55;
+}
+.update-actions { display: flex; align-items: center; gap: 8px; }
+.update-actions .btn-ghost,
+.update-open { height: 32px; padding: 0 13px; font-size: 12px; }
+.update-switch { padding-top: 2px; }
+.update-foot { margin: 0; color: #5f6e8f; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.spinning { animation: update-spin 1s linear infinite; }
+@keyframes update-spin { to { transform: rotate(360deg); } }
+
 @media (max-width: 1310px) { .settings-grid { grid-template-columns: 1fr; } }
 
 @media (max-width: 1180px) {
   .field-grid { grid-template-columns: 1fr; }
   .probe-row { grid-template-columns: 74px 96px minmax(0, 1fr); }
+  .update-compare { grid-template-columns: 1fr 22px 1fr; }
+  .update-status-copy { grid-column: 1 / -1; padding: 9px 0 0; border-left: 0; border-top: 1px dashed rgba(112, 139, 255, 0.14); }
 }
 </style>

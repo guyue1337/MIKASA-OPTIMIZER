@@ -29,10 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -76,6 +74,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import com.mikasa.optimizer.BuildConfig
+import com.mikasa.optimizer.core.AndroidUpdateManager
+import com.mikasa.optimizer.core.AndroidUpdateState
 import com.mikasa.optimizer.core.DonationQrDecoder
 import com.mikasa.optimizer.core.DonationLauncher
 import com.mikasa.optimizer.core.DonationQrStore
@@ -107,15 +107,21 @@ import com.mikasa.optimizer.ui.theme.MikasaTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun MikasaApp() {
-    var darkTheme by rememberSaveable { mutableStateOf(true) }
     var destinationName by rememberSaveable { mutableStateOf(AppDestination.Overview.name) }
     val destination = AppDestination.valueOf(destinationName)
     val context = LocalContext.current
     val bridge = remember { EngineBridgeProvider.get(context.applicationContext) }
     val secureStore = remember { AndroidKeystoreCredentialStore(context.applicationContext) }
+    val updateManager = remember { AndroidUpdateManager(context.applicationContext) }
+    var updateState by remember {
+        mutableStateOf(
+            AndroidUpdateState(autoCheckEnabled = updateManager.autoCheckEnabled),
+        )
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -123,32 +129,148 @@ fun MikasaApp() {
         scope.launch { snackbarHostState.showSnackbar(message) }
     }
 
-    SystemBars(darkTheme)
-    MikasaTheme(darkTheme = darkTheme) {
+    fun runUpdateCheck(silent: Boolean = false) {
+        if (updateState.checking) return
+        updateState = updateState.copy(checking = true, error = "")
+        scope.launch {
+            try {
+                val info = updateManager.checkForUpdate()
+                val sameDownloadedVersion =
+                    updateState.info?.latestVersion == info.latestVersion
+                updateState = updateState.copy(
+                    checking = false,
+                    info = info,
+                    error = "",
+                    checkedAt = System.currentTimeMillis(),
+                    downloadProgress = if (sameDownloadedVersion) {
+                        updateState.downloadProgress
+                    } else {
+                        -1
+                    },
+                    downloadedPath = if (sameDownloadedVersion) {
+                        updateState.downloadedPath
+                    } else {
+                        ""
+                    },
+                )
+                if (info.hasUpdate) {
+                    notify("发现新版本 v${info.latestVersion}，可在设置中下载安装")
+                } else if (!silent) {
+                    notify("当前已是最新版本")
+                }
+            } catch (error: Throwable) {
+                val detail = error.message ?: "检查更新失败"
+                updateState = updateState.copy(checking = false, error = detail)
+                if (!silent) notify(detail)
+            }
+        }
+    }
+
+    fun downloadOrInstallUpdate() {
+        val info = updateState.info ?: return
+        val existing = updateState.downloadedPath
+            .takeIf { it.isNotBlank() && updateState.downloadProgress == 100 }
+            ?.let(::File)
+            ?.takeIf { it.isFile }
+        if (existing != null) {
+            updateManager.installDownloadedApk(existing).fold(
+                onSuccess = { notify("已打开系统安装器，请确认安装") },
+                onFailure = { notify(it.message ?: "无法安装更新") },
+            )
+            return
+        }
+        if (!updateManager.canInstallPackages()) {
+            runCatching {
+                context.startActivity(updateManager.createInstallPermissionIntent())
+            }.onFailure {
+                notify("无法打开“安装未知应用”设置")
+            }
+            notify("请允许本应用安装未知来源应用，返回后再次点击下载并安装")
+            return
+        }
+        if (updateState.downloading) return
+        updateState = updateState.copy(
+            downloading = true,
+            downloadProgress = 0,
+            downloadedPath = "",
+            error = "",
+        )
+        scope.launch {
+            try {
+                val file = updateManager.downloadApk(info) { progress ->
+                    scope.launch {
+                        updateState = updateState.copy(
+                            downloadProgress = progress,
+                        )
+                    }
+                }
+                updateState = updateState.copy(
+                    downloading = false,
+                    downloadProgress = 100,
+                    downloadedPath = file.absolutePath,
+                )
+                updateManager.installDownloadedApk(file).fold(
+                    onSuccess = { notify("下载完成，已打开系统安装器") },
+                    onFailure = {
+                        updateState = updateState.copy(error = it.message ?: "无法安装更新")
+                        notify(it.message ?: "无法安装更新")
+                    },
+                )
+            } catch (error: Throwable) {
+                val detail = error.message ?: "更新安装包下载失败"
+                updateState = updateState.copy(
+                    downloading = false,
+                    downloadProgress = -1,
+                    error = detail,
+                )
+                notify(detail)
+            }
+        }
+    }
+
+    LaunchedEffect(updateManager) {
+        if (updateManager.autoCheckEnabled) {
+            runUpdateCheck(silent = true)
+        }
+    }
+
+    SystemBars()
+    MikasaTheme {
         MikasaBackground {
             MikasaShell(
                 bridge = bridge,
                 secureStore = secureStore,
                 destination = destination,
-                darkTheme = darkTheme,
                 snackbarHostState = snackbarHostState,
                 onDestinationChange = { destinationName = it.name },
-                onThemeChange = { darkTheme = it },
                 onMessage = ::notify,
+                updateManager = updateManager,
+                updateState = updateState,
+                onCheckUpdate = { runUpdateCheck(silent = false) },
+                onDownloadUpdate = ::downloadOrInstallUpdate,
+                onOpenReleasePage = {
+                    updateManager.openReleasePage(updateState.info?.releaseUrl).onFailure {
+                        notify(it.message ?: "无法打开发布页")
+                    }
+                },
+                onAutoCheckChange = { enabled ->
+                    updateManager.autoCheckEnabled = enabled
+                    updateState = updateState.copy(autoCheckEnabled = enabled)
+                },
             )
         }
     }
 }
 
 @Composable
-private fun SystemBars(darkTheme: Boolean) {
+private fun SystemBars() {
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
             }
         }
     }
@@ -259,11 +381,15 @@ private fun MikasaShell(
     bridge: MikasaEngineBridge,
     secureStore: AndroidKeystoreCredentialStore,
     destination: AppDestination,
-    darkTheme: Boolean,
     snackbarHostState: SnackbarHostState,
     onDestinationChange: (AppDestination) -> Unit,
-    onThemeChange: (Boolean) -> Unit,
     onMessage: (String) -> Unit,
+    updateManager: AndroidUpdateManager,
+    updateState: AndroidUpdateState,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onOpenReleasePage: () -> Unit,
+    onAutoCheckChange: (Boolean) -> Unit,
 ) {
     var showMore by remember { mutableStateOf(false) }
     var showDonation by remember { mutableStateOf(false) }
@@ -315,10 +441,14 @@ private fun MikasaShell(
                             destination = destination,
                             bridge = bridge,
                             secureStore = secureStore,
-                            darkTheme = darkTheme,
                             onDestinationChange = onDestinationChange,
-                            onThemeChange = onThemeChange,
                             onMessage = onMessage,
+                            updateManager = updateManager,
+                            updateState = updateState,
+                            onCheckUpdate = onCheckUpdate,
+                            onDownloadUpdate = onDownloadUpdate,
+                            onOpenReleasePage = onOpenReleasePage,
+                            onAutoCheckChange = onAutoCheckChange,
                         )
                         SnackbarHost(
                             hostState = snackbarHostState,
@@ -353,10 +483,14 @@ private fun MikasaShell(
                         destination = destination,
                         bridge = bridge,
                         secureStore = secureStore,
-                        darkTheme = darkTheme,
                         onDestinationChange = onDestinationChange,
-                        onThemeChange = onThemeChange,
                         onMessage = onMessage,
+                        updateManager = updateManager,
+                        updateState = updateState,
+                        onCheckUpdate = onCheckUpdate,
+                        onDownloadUpdate = onDownloadUpdate,
+                        onOpenReleasePage = onOpenReleasePage,
+                        onAutoCheckChange = onAutoCheckChange,
                     )
                 }
             }
@@ -394,8 +528,6 @@ private fun MikasaShell(
 private fun MikasaTopBar(
     destination: AppDestination,
     bridge: MikasaEngineBridge,
-    darkTheme: Boolean,
-    onThemeChange: (Boolean) -> Unit,
 ) {
     val palette = Mikasa.palette
     Column(
@@ -442,22 +574,6 @@ private fun MikasaTopBar(
                 text = bridge.coreStatusLabel,
                 tone = if (bridge.nativeCoreLoaded) palette.green else palette.pink,
             )
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(palette.blue.copy(alpha = 0.08f))
-                    .border(1.dp, palette.line, RoundedCornerShape(9.dp))
-                    .clickable { onThemeChange(!darkTheme) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                    contentDescription = "切换主题",
-                    modifier = Modifier.size(17.dp),
-                    tint = palette.text1,
-                )
-            }
         }
         Box(
             modifier = Modifier
@@ -1284,10 +1400,14 @@ private fun MikasaPage(
     destination: AppDestination,
     bridge: MikasaEngineBridge,
     secureStore: AndroidKeystoreCredentialStore,
-    darkTheme: Boolean,
     onDestinationChange: (AppDestination) -> Unit,
-    onThemeChange: (Boolean) -> Unit,
     onMessage: (String) -> Unit,
+    updateManager: AndroidUpdateManager,
+    updateState: AndroidUpdateState,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onOpenReleasePage: () -> Unit,
+    onAutoCheckChange: (Boolean) -> Unit,
 ) {
     when (destination) {
         AppDestination.Overview -> OverviewScreen(
@@ -1323,9 +1443,13 @@ private fun MikasaPage(
         AppDestination.Settings -> SettingsScreen(
             bridge = bridge,
             secureStore = secureStore,
-            darkTheme = darkTheme,
-            onThemeChange = onThemeChange,
             onMessage = onMessage,
+            updateManager = updateManager,
+            updateState = updateState,
+            onCheckUpdate = onCheckUpdate,
+            onDownloadUpdate = onDownloadUpdate,
+            onOpenReleasePage = onOpenReleasePage,
+            onAutoCheckChange = onAutoCheckChange,
         )
         AppDestination.About -> AboutScreen(bridge)
     }

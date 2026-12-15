@@ -111,13 +111,6 @@ onMounted(async () => {
   opacity: 0.9;
 }
 
-html[data-theme="light"] .sakura-haze::before {
-  background-image:
-    linear-gradient(rgba(58, 83, 140, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(58, 83, 140, 0.05) 1px, transparent 1px);
-  opacity: 0.6;
-}
-
 .blossom {
   position: absolute;
   width: 360px;
@@ -204,7 +197,7 @@ html[data-theme="light"] .sakura-haze::before {
   border-radius: 10px;
   background: rgba(38, 28, 25, 0.88);
   color: #f2c787;
-  font-size: 10px;
+  font-size: 12px;
   box-shadow: 0 8px 28px rgba(3, 7, 18, 0.22);
   backdrop-filter: blur(12px);
 }
@@ -221,20 +214,8 @@ html[data-theme="light"] .sakura-haze::before {
   border-radius: 7px;
   background: rgba(242, 199, 135, 0.08);
   color: #ffdda4;
-  font-size: 9px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 
-html[data-theme="light"] .scan-lock-banner {
-  border-color: rgba(191, 112, 28, 0.24);
-  background: rgba(255, 248, 232, 0.94);
-  color: #9a5b11;
-  box-shadow: 0 8px 28px rgba(72, 49, 19, 0.08);
-}
-
-html[data-theme="light"] .scan-lock-banner button {
-  border-color: rgba(191, 112, 28, 0.22);
-  background: rgba(191, 112, 28, 0.07);
-  color: #8a4d08;
-}
 </style>

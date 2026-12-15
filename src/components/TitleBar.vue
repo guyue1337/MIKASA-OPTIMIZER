@@ -56,14 +56,14 @@ async function closeWindow() {
 }
 
 .app-name {
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 800;
   letter-spacing: 0.17em;
   color: #becbf2;
 }
 
 .app-version {
-  font-size: 10px;
+  font-size: 11px;
   color: #586587;
   padding-top: 1px;
 }
@@ -75,7 +75,7 @@ async function closeWindow() {
 }
 
 .title-caption {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: #606c8d;
   letter-spacing: 0.02em;
 }

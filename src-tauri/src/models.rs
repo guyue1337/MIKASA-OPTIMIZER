@@ -424,6 +424,8 @@ pub struct AppSettings {
     pub github_default_branch: String,
     pub github_remote_dir: String,
     pub custom_colo_map: String,
+    #[serde(default = "default_true_setting")]
+    pub auto_check_updates: bool,
     pub auto_upload_after_scan: bool,
 }
 
@@ -465,6 +467,7 @@ impl Default for AppSettings {
             github_default_branch: "main".to_string(),
             github_remote_dir: "mikasa-results".to_string(),
             custom_colo_map: String::new(),
+            auto_check_updates: true,
             auto_upload_after_scan: false,
         }
     }

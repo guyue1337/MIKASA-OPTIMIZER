@@ -182,7 +182,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .donate-head p {
   margin: 5px 0 0;
   color: var(--text-2);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .donate-tabs {
@@ -200,7 +200,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   border-radius: 8px;
   background: transparent;
   color: var(--text-2);
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -267,7 +267,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 .qr-placeholder span {
   max-width: 190px;
-  font-size: 9px;
+  font-size: 11.5px;
   line-height: 1.65;
 }
 
@@ -288,7 +288,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .donate-copy p {
   margin: 8px 0 0;
   color: var(--text-2);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.7;
 }
 
@@ -305,7 +305,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   position: relative;
   padding-left: 13px;
   color: var(--text-2);
-  font-size: 9.5px;
+  font-size: 11.5px;
 }
 
 .donate-copy li::before {
@@ -326,7 +326,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   padding-top: 11px;
   border-top: 1px solid var(--line);
   color: var(--text-3);
-  font-size: 8.5px;
+  font-size: 11px;
 }
 
 .donate-foot {
@@ -338,7 +338,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   padding-top: 13px;
   border-top: 1px solid var(--line);
   color: var(--text-3);
-  font-size: 8.5px;
+  font-size: 11px;
 }
 
 .donate-foot button {
@@ -347,7 +347,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   border-radius: 7px;
   background: transparent;
   color: var(--text-2);
-  font-size: 9px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 

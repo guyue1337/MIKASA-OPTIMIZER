@@ -11,6 +11,7 @@ pub mod scanner;
 pub mod sources;
 pub mod speed_source;
 pub mod speedtest;
+pub mod updater;
 pub mod vault;
 
 use crate::models::{AppSettings, ScanProgress};
@@ -433,6 +434,7 @@ pub fn run() {
             commands::speed_source_compare,
             commands::speed_source_info,
             commands::app_info,
+            updater::check_for_update,
             commands::get_donation_qr,
             commands::open_external_url,
             commands::open_data_dir

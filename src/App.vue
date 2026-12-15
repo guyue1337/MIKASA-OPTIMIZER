@@ -1,17 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import {
   NConfigProvider,
   NDialogProvider,
   NMessageProvider,
   dateZhCN,
   darkTheme,
-  lightTheme,
   zhCN,
   type GlobalThemeOverrides,
 } from 'naive-ui'
 import AppShell from './components/AppShell.vue'
-import { themeMode } from './theme'
 
 const darkOverrides: GlobalThemeOverrides = {
   common: {
@@ -36,7 +33,7 @@ const darkOverrides: GlobalThemeOverrides = {
     textColor3: '#7b87ac',
     placeholderColor: '#596383',
     borderRadius: '10px',
-    fontFamily: '"Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif',
+    fontFamily: '"Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "PingFang SC", system-ui, sans-serif',
   },
   Button: {
     borderRadiusMedium: '10px',
@@ -83,79 +80,12 @@ const darkOverrides: GlobalThemeOverrides = {
   },
 }
 
-const lightOverrides: GlobalThemeOverrides = {
-  common: {
-    primaryColor: '#4f6fe8',
-    primaryColorHover: '#6683f1',
-    primaryColorPressed: '#3b57c9',
-    primaryColorSuppl: '#7455e6',
-    successColor: '#16a34a',
-    warningColor: '#d97706',
-    errorColor: '#dc2626',
-    bodyColor: 'transparent',
-    cardColor: 'rgba(255, 255, 255, 0.9)',
-    modalColor: '#ffffff',
-    popoverColor: '#ffffff',
-    tableColor: 'transparent',
-    inputColor: '#ffffff',
-    borderColor: 'rgba(58, 83, 140, 0.18)',
-    dividerColor: 'rgba(58, 83, 140, 0.12)',
-    textColorBase: '#17233d',
-    textColor1: '#17233d',
-    textColor2: '#465570',
-    textColor3: '#6d7b96',
-    placeholderColor: '#8a97af',
-    borderRadius: '10px',
-    fontFamily: '"Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif',
-  },
-  Button: { borderRadiusMedium: '10px', fontWeight: '600' },
-  Input: {
-    borderRadius: '10px',
-    color: '#ffffff',
-    colorFocus: '#ffffff',
-    border: '1px solid rgba(58, 83, 140, 0.2)',
-    borderFocus: '1px solid rgba(79, 111, 232, 0.72)',
-    boxShadowFocus: '0 0 0 3px rgba(79, 111, 232, 0.1)',
-  },
-  Select: {
-    peers: {
-      InternalSelection: {
-        color: '#ffffff',
-        colorActive: '#ffffff',
-        border: '1px solid rgba(58, 83, 140, 0.2)',
-        borderActive: '1px solid rgba(79, 111, 232, 0.72)',
-        boxShadowActive: '0 0 0 3px rgba(79, 111, 232, 0.1)',
-      },
-    },
-  },
-  DataTable: {
-    thColor: '#eef3fb',
-    thTextColor: '#53627e',
-    tdColor: 'transparent',
-    tdColorHover: 'rgba(79, 111, 232, 0.05)',
-    borderColor: 'rgba(58, 83, 140, 0.1)',
-  },
-  Switch: { railColorActive: '#4f6fe8' },
-  Tabs: {
-    tabTextColorActiveLine: '#17233d',
-    tabTextColorHoverLine: '#17233d',
-    barColor: '#7455e6',
-    tabTextColorLine: '#6d7b96',
-  },
-  Progress: {
-    railColor: 'rgba(79, 111, 232, 0.14)',
-    fillColor: 'linear-gradient(90deg, #4f6fe8, #7455e6)',
-  },
-}
-
-const activeTheme = computed(() => (themeMode.value === 'light' ? lightTheme : darkTheme))
-const activeOverrides = computed(() => (themeMode.value === 'light' ? lightOverrides : darkOverrides))
 </script>
 
 <template>
   <n-config-provider
-    :theme="activeTheme"
-    :theme-overrides="activeOverrides"
+    :theme="darkTheme"
+    :theme-overrides="darkOverrides"
     :locale="zhCN"
     :date-locale="dateZhCN"
   >

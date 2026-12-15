@@ -7,12 +7,10 @@ import {
   ChevronRight,
   CircleCheck,
   Clock3,
-  Gauge,
   Globe,
   Play,
   RefreshCw,
   Rocket,
-  Sparkles,
   Zap,
   ListChecks,
 } from '@lucide/vue'
@@ -20,6 +18,7 @@ import ChartBox from '../components/ChartBox.vue'
 import RegionFlag from '../components/RegionFlag.vue'
 import earthHero from '../assets/earth-hero.png'
 import sakuraBranch from '../assets/sakura-branch.svg'
+import AppSelect from '../components/AppSelect.vue'
 import {
   state,
   regionStatsFor,
@@ -117,14 +116,65 @@ const chartShortNames: Record<string, string> = {
   韩国: '韩',
   法国: '法',
   美国: '美',
-  全球其他: '其他',
-  全球其他地区: '其他',
-  未知地区: '未知',
+  全球其他: '全',
+  全球其他地区: '全',
+  未知地区: '未',
 }
 
 function chartShortName(name: string) {
   return chartShortNames[name] || name.slice(0, 2)
 }
+
+const chartPalette = {
+  tooltipBackground: 'rgba(10, 17, 35, 0.96)',
+  tooltipBorder: 'rgba(112, 139, 255, 0.3)',
+  tooltipText: '#e8edff',
+  axisLine: 'rgba(112, 139, 255, 0.15)',
+  axisLabelX: '#7d8bad',
+  axisLabelY: '#7482a4',
+  splitLine: 'rgba(112, 139, 255, 0.09)',
+  pointBorder: '#0b1224',
+}
+
+const perRegionTopOptions = [
+  { label: '10 个', value: 10 },
+  { label: '20 个', value: 20 },
+  { label: '50 个', value: 50 },
+  { label: '100 个', value: 100 },
+]
+const downloadTopOptions = [
+  { label: '前 20', value: 20 },
+  { label: '前 30', value: 30 },
+  { label: '前 50', value: 50 },
+  { label: '前 100', value: 100 },
+  { label: '全部', value: 0 },
+]
+const portOptions = [
+  { label: '443', value: 443 },
+  { label: '80', value: 80 },
+  { label: '8443', value: 8443 },
+]
+const concurrencyOptions = [
+  { label: '32', value: 32 },
+  { label: '64', value: 64 },
+  { label: '128', value: 128 },
+  { label: '256', value: 256 },
+]
+const latencyLimitOptions = [
+  { label: '300 ms', value: 300 },
+  { label: '500 ms', value: 500 },
+  { label: '800 ms', value: 800 },
+  { label: '1000 ms', value: 1000 },
+  { label: '1500 ms', value: 1500 },
+  { label: '2000 ms', value: 2000 },
+]
+const speedSourceOptions = [
+  { label: '自动选择', value: 'auto' },
+  { label: 'Cloudflare', value: 'cloudflare' },
+  { label: 'CM 提供', value: 'cm' },
+  { label: '移动专属', value: 'mobile' },
+  { label: '手动输入', value: 'custom' },
+]
 
 // 平均延迟 / 下载图表只画本轮真正有结果的地区；没有结果的地区显示 0
 // 会在折线或柱状图里造成误导。IP 数量图表仍保留全部地区，方便看出缺口。
@@ -187,28 +237,29 @@ function sparkPoints(values: number[]) {
 const latencyOption = computed(() => {
   const labels = dataChartStats.value.map((r) => r.name)
   const values = dataChartStats.value.map((r) => r.avgLatency)
+  const palette = chartPalette
   return {
     animationDuration: 500,
-    grid: { left: 38, right: 12, top: 20, bottom: 28 },
+    grid: { left: 40, right: 10, top: 16, bottom: 24 },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: 'rgba(10, 17, 35, 0.96)',
-      borderColor: 'rgba(112, 139, 255, 0.3)',
-      textStyle: { color: '#e8edff', fontSize: 11 },
+      backgroundColor: palette.tooltipBackground,
+      borderColor: palette.tooltipBorder,
+      textStyle: { color: palette.tooltipText, fontSize: 12 },
       formatter: (params: Array<{ name: string; value: number }>) =>
         `${params[0].name}<br/>平均延迟：${Number(params[0].value).toFixed(1)} ms`,
     },
     xAxis: {
       type: 'category',
       data: labels,
-      axisLine: { lineStyle: { color: 'rgba(112, 139, 255, 0.15)' } },
+      axisLine: { lineStyle: { color: palette.axisLine } },
       axisTick: { show: false },
-      axisLabel: { color: '#6f7c9e', fontSize: 9, interval: 0, formatter: chartShortName },
+      axisLabel: { color: palette.axisLabelX, fontSize: 10.5, interval: 0, formatter: chartShortName },
     },
     yAxis: {
       type: 'value',
-      splitLine: { lineStyle: { color: 'rgba(112, 139, 255, 0.09)' } },
-      axisLabel: { color: '#5d6b8c', fontSize: 9 },
+      splitLine: { lineStyle: { color: palette.splitLine } },
+      axisLabel: { color: palette.axisLabelY, fontSize: 10 },
     },
     series: [
       {
@@ -242,28 +293,29 @@ const latencyOption = computed(() => {
 const speedOption = computed(() => {
   const labels = dataChartStats.value.map((r) => r.name)
   const values = dataChartStats.value.map((r) => r.avgSpeed)
+  const palette = chartPalette
   return {
     animationDuration: 500,
-    grid: { left: 38, right: 12, top: 20, bottom: 28 },
+    grid: { left: 40, right: 10, top: 16, bottom: 24 },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: 'rgba(10, 17, 35, 0.96)',
-      borderColor: 'rgba(112, 139, 255, 0.3)',
-      textStyle: { color: '#e8edff', fontSize: 11 },
+      backgroundColor: palette.tooltipBackground,
+      borderColor: palette.tooltipBorder,
+      textStyle: { color: palette.tooltipText, fontSize: 12 },
       formatter: (params: Array<{ name: string; value: number }>) =>
         `${params[0].name}<br/>平均下载：${Number(params[0].value).toFixed(2)} MB/s`,
     },
     xAxis: {
       type: 'category',
       data: labels,
-      axisLine: { lineStyle: { color: 'rgba(112, 139, 255, 0.15)' } },
+      axisLine: { lineStyle: { color: palette.axisLine } },
       axisTick: { show: false },
-      axisLabel: { color: '#6f7c9e', fontSize: 9, interval: 0, formatter: chartShortName },
+      axisLabel: { color: palette.axisLabelX, fontSize: 10.5, interval: 0, formatter: chartShortName },
     },
     yAxis: {
       type: 'value',
-      splitLine: { lineStyle: { color: 'rgba(112, 139, 255, 0.09)' } },
-      axisLabel: { color: '#5d6b8c', fontSize: 9 },
+      splitLine: { lineStyle: { color: palette.splitLine } },
+      axisLabel: { color: palette.axisLabelY, fontSize: 10 },
     },
     series: [
       {
@@ -273,7 +325,7 @@ const speedOption = computed(() => {
         symbol: 'circle',
         symbolSize: 7,
         lineStyle: { width: 2.5, color: '#9d6eff' },
-        itemStyle: { color: '#b58aff', borderColor: '#0b1224', borderWidth: 2 },
+        itemStyle: { color: '#b58aff', borderColor: palette.pointBorder, borderWidth: 2 },
         areaStyle: {
           color: {
             type: 'linear',
@@ -294,27 +346,28 @@ const countOption = computed(() => {
   // 图表统计的是本轮正式保留的 IP，而不是候选池里的原始条数；
   // 候选池数量已在“测试 IP 数量”卡片单独展示，混用会让地区数量看起来失真。
   const values = chartStats.value.map((r) => r.finalCount)
+  const palette = chartPalette
   return {
     animationDuration: 500,
-    grid: { left: 34, right: 8, top: 16, bottom: 24 },
+    grid: { left: 36, right: 8, top: 14, bottom: 24 },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: 'rgba(10, 17, 35, 0.96)',
-      borderColor: 'rgba(112, 139, 255, 0.3)',
-      textStyle: { color: '#e8edff', fontSize: 11 },
+      backgroundColor: palette.tooltipBackground,
+      borderColor: palette.tooltipBorder,
+      textStyle: { color: palette.tooltipText, fontSize: 12 },
       formatter: (params: Array<{ name: string; value: number }>) => `${params[0].name}<br/>正式保留：${params[0].value} 个`,
     },
     xAxis: {
       type: 'category',
       data: labels,
-      axisLine: { lineStyle: { color: 'rgba(112, 139, 255, 0.15)' } },
+      axisLine: { lineStyle: { color: palette.axisLine } },
       axisTick: { show: false },
-      axisLabel: { color: '#6f7c9e', fontSize: 9, interval: 0, formatter: chartShortName },
+      axisLabel: { color: palette.axisLabelX, fontSize: 10.5, interval: 0, formatter: chartShortName },
     },
     yAxis: {
       type: 'value',
-      splitLine: { lineStyle: { color: 'rgba(112, 139, 255, 0.09)' } },
-      axisLabel: { color: '#5d6b8c', fontSize: 8 },
+      splitLine: { lineStyle: { color: palette.splitLine } },
+      axisLabel: { color: palette.axisLabelY, fontSize: 10 },
     },
     series: [
       {
@@ -429,27 +482,42 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
       <div class="hero-stars"></div>
       <div class="hero-orbit orbit-one"></div>
       <div class="hero-orbit orbit-two"></div>
-      <div class="hero-content">
-        <div class="hero-icon">
-          <Globe :size="35" :stroke-width="1.2" />
-          <span class="hero-icon-ring"></span>
-        </div>
-        <div class="hero-copy">
-          <div class="hero-brand-row">
-            <h1>三笠优选</h1>
-            <span class="hero-en">MIKASA OPTIMIZER</span>
+      <div class="hero-title">
+        <span class="hero-title-icon"><Zap :size="14" fill="currentColor" /></span>
+        <span>优选参数</span>
+      </div>
+      <div class="hero-params">
+        <div class="hero-param-grid">
+          <div class="hero-param">
+            <span>每地区保留</span>
+            <AppSelect v-model.number="state.settings.perRegionTop" :options="perRegionTopOptions" :disabled="scanActive" compact aria-label="每地区保留数量" />
           </div>
-          <p>更优的连接，更好的体验 · 实际延迟 + 真实下载测速</p>
-          <div class="hero-badges">
-            <span class="pill green"><CircleCheck :size="11" />真实测速</span>
-            <span class="pill"><ListChecks :size="11" />七地区独立筛选</span>
-            <span class="pill"><Sparkles :size="11" />综合质量排名</span>
+          <div class="hero-param" title="每个地区只把 TCP 延迟最快的前 N 个候选送进下载测速；全部 = 不限制">
+            <span>每地区测速</span>
+            <AppSelect v-model.number="state.settings.downloadTopPerRegion" :options="downloadTopOptions" :disabled="scanActive" compact aria-label="每地区测速数量" />
+          </div>
+          <div class="hero-param">
+            <span>测试端口</span>
+            <AppSelect v-model.number="state.settings.defaultPort" :options="portOptions" :disabled="scanActive" compact aria-label="测试端口" />
+          </div>
+          <div class="hero-param">
+            <span>并发</span>
+            <AppSelect v-model.number="state.settings.concurrency" :options="concurrencyOptions" :disabled="scanActive" compact aria-label="并发数量" />
+          </div>
+          <div class="hero-param">
+            <span>延迟上限</span>
+            <AppSelect v-model.number="state.settings.latencyLimitMs" :options="latencyLimitOptions" :disabled="scanActive" compact aria-label="延迟上限" />
+          </div>
+          <div class="hero-param" :title="sourceLabel ? `当前测速源：${sourceLabel}\n${sourceUrl}` : '测速地址'">
+            <span>测速地址</span>
+            <AppSelect v-model="state.settings.speedSource" :options="speedSourceOptions" :disabled="scanActive" compact aria-label="测速地址" />
           </div>
         </div>
       </div>
-      <div class="hero-quote">
-        <span>智能发现</span><i></i><span>七地区覆盖</span><i></i><span>历史记忆</span>
-      </div>
+      <button class="btn-primary start-btn hero-start" :disabled="scanActive || selectedCount === 0" @click="onStart">
+        <Play :size="15" fill="currentColor" />
+        {{ busy ? '扫描中' : '开始优选' }}
+      </button>
       <img class="hero-sakura" :src="sakuraBranch" alt="" aria-hidden="true" />
       <div class="hero-earth-img" :style="{ backgroundImage: `url(${earthHero})` }"></div>
       <div class="hero-earth"></div>
@@ -491,78 +559,6 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
           <span class="region-check"><CircleCheck :size="12" /></span>
         </button>
       </div>
-    </section>
-
-    <section class="param-bar glass-card">
-      <div class="param-title"><Gauge :size="15" /><span>优选参数</span></div>
-      <div class="param-items">
-        <label class="param-item">
-          <span>每地区保留</span>
-          <select v-model.number="state.settings.perRegionTop" :disabled="scanActive">
-            <option :value="10">10 个</option>
-            <option :value="20">20 个</option>
-            <option :value="50">50 个</option>
-            <option :value="100">100 个</option>
-          </select>
-        </label>
-        <label class="param-item" title="每个地区只把 TCP 延迟最快的前 N 个候选送进下载测速；全部 = 不限制，速度会慢一些">
-          <span>每地区测速</span>
-          <select v-model.number="state.settings.downloadTopPerRegion" :disabled="scanActive">
-            <option :value="20">前 20</option>
-            <option :value="30">前 30</option>
-            <option :value="50">前 50</option>
-            <option :value="100">前 100</option>
-            <option :value="0">全部</option>
-          </select>
-        </label>
-        <label class="param-item">
-          <span>测试端口</span>
-          <select v-model.number="state.settings.defaultPort" :disabled="scanActive">
-            <option :value="443">443</option>
-            <option :value="80">80</option>
-            <option :value="8443">8443</option>
-          </select>
-        </label>
-        <label class="param-item">
-          <span>并发数量</span>
-          <select v-model.number="state.settings.concurrency" :disabled="scanActive">
-            <option :value="32">32</option>
-            <option :value="64">64</option>
-            <option :value="128">128</option>
-            <option :value="256">256</option>
-          </select>
-        </label>
-        <label class="param-item">
-          <span>延迟上限</span>
-          <select v-model.number="state.settings.latencyLimitMs" :disabled="scanActive">
-            <option :value="300">300 ms</option>
-            <option :value="500">500 ms</option>
-            <option :value="800">800 ms</option>
-            <option :value="1000">1000 ms</option>
-            <option :value="1500">1500 ms</option>
-            <option :value="2000">2000 ms</option>
-          </select>
-        </label>
-        <label class="param-item">
-          <span>测速地址</span>
-          <select v-model="state.settings.speedSource" :disabled="scanActive">
-            <option value="auto">自动选择</option>
-            <option value="cloudflare">Cloudflare</option>
-            <option value="cm">CM 提供</option>
-            <option value="mobile">移动专属</option>
-            <option value="custom">手动输入</option>
-          </select>
-        </label>
-        <span v-if="sourceLabel" class="source-inline" :title="sourceUrl">· {{ sourceLabel }}</span>
-
-
-        <span class="smart-pill"><Zap :size="11" />智能补充模式</span>
-        <span class="param-note">下载 {{ state.settings.downloadSeconds }}s / 最低 {{ (state.settings.minDownloadBytes / 1024 / 1024).toFixed(0) }}MB</span>
-      </div>
-      <button class="btn-primary start-btn" :disabled="scanActive || selectedCount === 0" @click="onStart">
-        <Play :size="15" fill="currentColor" />
-        {{ busy ? '扫描进行中' : '开始优选' }}
-      </button>
     </section>
 
     <section class="dashboard-grid">
@@ -742,14 +738,15 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .hero {
   position: relative;
-  flex: 0 0 92px;
-  height: 92px;
-  min-height: 92px;
+  flex: 0 0 86px;
+  height: 86px;
+  min-height: 86px;
   overflow: hidden;
-  padding: 8px 24px;
-  display: flex;
+  padding: 8px 20px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
+  gap: 14px;
   background:
     linear-gradient(100deg, rgba(7, 15, 36, 0.94) 0%, rgba(8, 17, 42, 0.8) 45%, rgba(15, 20, 56, 0.54) 100%),
     radial-gradient(700px 260px at 83% 36%, rgba(39, 80, 200, 0.46), transparent 62%);
@@ -792,109 +789,32 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   border-color: rgba(111, 94, 255, 0.12);
 }
 
-.hero-content {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 22px;
-  min-width: 0;
-}
-
-.hero-copy {
-  min-width: 0;
-}
-
-.hero-brand-row {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-}
-
-.hero-en {
-  color: #8ea4d8;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.24em;
-  white-space: nowrap;
-}
-
-.hero-icon {
-  position: relative;
-  width: 56px;
-  height: 56px;
-  display: grid;
-  place-items: center;
-  color: #b9d1ff;
-  border: 1px solid rgba(92, 147, 255, 0.47);
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(35, 87, 221, 0.55), rgba(11, 30, 82, 0.15));
-  box-shadow: 0 0 40px rgba(52, 113, 255, 0.32), inset 0 0 22px rgba(74, 132, 255, 0.22);
-}
-
-.hero-icon::before,
-.hero-icon::after {
-  content: "";
-  position: absolute;
-  border: 1px solid rgba(94, 144, 255, 0.35);
-  border-radius: 50%;
-}
-
-.hero-icon::before { inset: 7px; }
-.hero-icon::after { inset: -7px; opacity: 0.4; }
-
-.hero-icon-ring {
-  position: absolute;
-  width: 1px;
-  height: 100%;
-  background: linear-gradient(transparent, rgba(125, 178, 255, 0.75), transparent);
-}
-
-.hero h1 {
-  margin: 0;
-  color: #f2f6ff;
-  font-size: 29px;
-  line-height: 1.08;
-  letter-spacing: 0.06em;
-  font-weight: 800;
-  text-shadow: 0 0 30px rgba(119, 159, 255, 0.3);
-}
-
-.hero p {
-  margin-top: 4px;
-  color: #8397c7;
-  font-size: 10.5px;
-  letter-spacing: 0.04em;
-}
-
-.hero-badges {
-  display: flex;
-  gap: 6px;
-  margin-top: 7px;
-}
-
-.hero-quote {
+.hero-title {
   position: relative;
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 16px;
-  margin-right: 92px;
-  color: #cedcff;
-  font-size: 17px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  opacity: 0.8;
-  text-shadow: 0 0 20px rgba(123, 161, 255, 0.5);
+  gap: 8px;
+  padding-right: 16px;
+  border-right: 1px solid rgba(108, 133, 255, 0.18);
+  color: #dbe5ff;
+  font-size: 13.5px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
-.hero-quote i {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: #7294ff;
-  box-shadow: 0 0 9px #7294ff;
+.hero-title-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgba(126, 152, 255, 0.34);
+  border-radius: 9px;
+  background: linear-gradient(135deg, rgba(102, 132, 255, 0.24), rgba(155, 92, 255, 0.14));
+  color: #a9bcff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 16px rgba(95, 126, 255, 0.22);
 }
 
 .hero-sakura {
@@ -959,14 +879,14 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   align-items: center;
   gap: 11px;
   color: #62708f;
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 
 .text-btn {
   border: none;
   background: transparent;
   color: #8fa6ed;
-  font-size: 10.5px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 
@@ -1019,14 +939,14 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .region-copy strong {
   color: #e3eaff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .region-copy em {
   color: #7181a8;
-  font-size: 8px;
+  font-size: 10.5px;
   font-style: normal;
   letter-spacing: 0.05em;
   white-space: nowrap;
@@ -1064,102 +984,53 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   color: #90a9ff;
 }
 
-.param-bar {
-  flex: 0 0 auto;
+.hero-params {
+  position: relative;
+  z-index: 3;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-}
-
-.param-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding-right: 13px;
-  border-right: 1px solid var(--line);
-  color: #d3dcf8;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.param-title svg { color: #8ca4f4; }
-
-.param-items {
-  min-width: 0;
-  flex-wrap: wrap;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  flex: 1;
+  justify-content: stretch;
+  width: 100%;
   min-width: 0;
 }
 
-.param-item {
+.hero-param-grid {
+  display: grid;
+  grid-template-columns: minmax(88px, .96fr) minmax(88px, .96fr) minmax(78px, .82fr) minmax(72px, .76fr) minmax(102px, 1.08fr) minmax(118px, 1.22fr);
+  width: 100%;
+  align-items: end;
+  gap: 8px;
+}
+
+.hero-param {
   display: flex;
-  align-items: center;
-  gap: 7px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
   color: #7f8cac;
-  font-size: 10.5px;
+  font-size: 11.5px;
+  line-height: 1;
   white-space: nowrap;
 }
 
-.param-item select {
-  height: 27px;
-  min-width: 72px;
-  padding: 0 8px;
-  border: 1px solid rgba(108, 133, 255, 0.18);
-  border-radius: 7px;
-  outline: none;
-  background: rgba(7, 12, 26, 0.8);
-  color: #dce5ff;
-  font-size: 11px;
+.hero-param > span {
+  padding: 0 2px 1px;
 }
 
-.smart-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid rgba(69, 199, 152, 0.2);
-  border-radius: 6px;
-  background: rgba(45, 183, 137, 0.08);
-  color: #72d7af;
-  font-size: 10px;
-  white-space: nowrap;
+.hero-param :deep(.app-select.is-compact) {
+  width: 100%;
+  min-width: 0;
 }
 
-.source-inline {
-  color: #6f80a8;
-  font-size: 9px;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-
-.source-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 8px;
-  border: 1px solid rgba(109, 140, 255, 0.22);
-  border-radius: 6px;
-  background: rgba(109, 140, 255, 0.08);
-  color: #9db2ff;
-  font-size: 10px;
-  white-space: nowrap;
-  max-width: 210px;
+.hero-param :deep(.app-select.is-compact .app-select__value) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.param-note {
-  color: #596583;
-  font-size: 9.5px;
-  white-space: nowrap;
+.hero-param :deep(.app-select.is-compact) .app-select__trigger {
+  width: 100%;
+  height: 31px;
+  padding: 0 8px 0 9px;
+  font-size: 12px;
 }
 
 .start-btn {
@@ -1168,21 +1039,33 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   flex-shrink: 0;
 }
 
+.hero-start {
+  position: relative;
+  z-index: 4;
+  min-width: 116px;
+  height: 39px;
+  padding: 0 20px;
+  justify-content: center;
+  font-size: 13px;
+}
+
 .dashboard-grid {
-  display: grid;
-  grid-template-columns: 0.9fr 1.6fr;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
-  flex: 0 0 168px;
+  flex: 0 0 auto;
   min-height: 0;
 }
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+  flex: 0 0 80px;
 }
 
 .stat-card {
+  height: 100%;
   padding: 7px 9px 4px;
   min-height: 0;
   overflow: hidden;
@@ -1244,7 +1127,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .stat-label {
   color: #95a1c0;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .stat-value-row {
@@ -1264,25 +1147,25 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .stat-unit {
   color: #657292;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .stat-bottom {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  height: 15px;
+  height: 16px;
   margin-top: 2px;
 }
 
 .stat-delta {
   color: #65c58f;
-  font-size: 8.5px;
+  font-size: 11px;
 }
 
 .spark {
   width: 58px;
-  height: 15px;
+  height: 16px;
   color: currentColor;
   opacity: 0.7;
   overflow: visible;
@@ -1292,6 +1175,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+  height: 146px;
 }
 
 .chart-card,
@@ -1299,6 +1183,10 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   padding: 10px 10px 3px;
   min-width: 0;
   overflow: hidden;
+}
+
+.chart-card {
+  height: 100%;
 }
 
 .chart-card :deep(.chart-box) {
@@ -1310,7 +1198,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   align-items: center;
   gap: 5px;
   color: #647191;
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .mini-legend i {
@@ -1324,8 +1212,8 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .bottom-grid {
   display: grid;
-  grid-template-columns: 1.75fr 0.9fr;
-  gap: 9px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -1345,7 +1233,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   align-items: center;
   justify-content: space-between;
   color: #7c8bb2;
-  font-size: 9.5px;
+  font-size: 11px;
   letter-spacing: 0.05em;
   padding-bottom: 3px;
   border-bottom: 1px dashed rgba(108, 133, 255, 0.14);
@@ -1358,7 +1246,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .coverage-chips {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
   gap: 5px 6px;
   margin-top: 6px;
   max-height: 134px;
@@ -1371,13 +1259,13 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   align-items: center;
   gap: 5px;
   min-width: 0;
-  height: 26px;
+  height: 27px;
   padding: 0 7px;
   border: 1px solid rgba(108, 133, 255, 0.1);
   border-radius: 5px;
   background: rgba(98, 124, 215, 0.06);
   color: #a8b6d6;
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 
 .coverage-name {
@@ -1391,7 +1279,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 .coverage-chip em {
   font-style: normal;
   color: #57e39b;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -1440,7 +1328,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .summary-sub {
   color: #7180a5;
-  font-size: 10.5px;
+  font-size: 11.5px;
   margin-top: 4px;
 }
 
@@ -1454,12 +1342,12 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   justify-content: space-between;
   margin-bottom: 7px;
   color: #7482a7;
-  font-size: 10px;
+  font-size: 11.5px;
 }
 
 .summary-progress-head strong {
   color: #b8c6ea;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .progress-track {
@@ -1487,7 +1375,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .summary-actions .btn-ghost {
   flex: 1;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .logs-card {
@@ -1509,7 +1397,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   align-items: center;
   gap: 16px;
   color: #657393;
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 
 .logs-tabs .active {
@@ -1544,7 +1432,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .log-empty-title {
   color: #8ea2d6;
-  font-size: 10.5px;
+  font-size: 11.5px;
   letter-spacing: 0.08em;
 }
 
@@ -1581,20 +1469,20 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .flow-copy strong {
   color: #aebde3;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 600;
 }
 
 .flow-copy em {
   color: #5f6e92;
-  font-size: 9px;
+  font-size: 11px;
   font-style: normal;
 }
 
 .log-empty-note {
   margin: 9px 0 0;
   color: #566488;
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .log-row {
@@ -1603,7 +1491,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   gap: 8px;
   min-height: 23px;
   color: #8896b8;
-  font-size: 10.2px;
+  font-size: 11.5px;
 }
 
 .log-dot {
@@ -1620,7 +1508,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 .log-time {
   width: 58px;
   color: #5e6d91;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .log-message {
@@ -1652,7 +1540,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
 .stage-cell span {
   color: #7483a8;
-  font-size: 9px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -1669,7 +1557,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
   justify-content: space-between;
   padding-top: 1px;
   color: #647292;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .online-dot {
@@ -1687,87 +1575,89 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 }
 
 @media (max-width: 1560px) {
-  .hero-quote { gap: 12px; margin-right: 62px; font-size: 15px; }
-  .hero-earth-img { right: 90px; width: 520px; }
+  .hero-earth-img { right: 70px; width: 500px; }
 }
 
 @media (max-width: 1400px) {
-  .hero-quote { display: none; }
-  .hero-earth-img { right: 0; width: 460px; opacity: 0.42; }
+  .hero-earth-img { right: 0; width: 430px; opacity: 0.34; }
   .region-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
   .charts-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .charts-grid > .chart-card:last-child { grid-column: auto; }
 }
 
 @media (max-width: 1400px), (max-height: 860px) {
   .overview-page { gap: 6px; padding: 8px 14px 5px; }
-  .hero { min-height: 88px; padding: 8px 22px; }
-  .hero h1 { font-size: 25px; }
-  .hero p { margin-top: 2px; }
-  .hero-badges { margin-top: 4px; }
-  .hero-icon { width: 48px; height: 48px; }
-  .hero-sakura { width: 270px; height: 108px; top: -26px; }
+  .hero { flex-basis: 80px; height: 80px; min-height: 80px; padding: 6px 17px; gap: 12px; }
+  .hero-sakura { width: 250px; height: 100px; top: -24px; }
+  .hero-title { padding-right: 13px; font-size: 13px; }
+  .hero-title-icon { width: 28px; height: 28px; }
+  .hero-param-grid { gap: 6px; }
+  .hero-param { gap: 3px; font-size: 11px; }
+  .hero-param :deep(.app-select.is-compact) .app-select__trigger { height: 29px; padding: 0 7px 0 8px; font-size: 11.5px; }
+  .hero-start { min-width: 108px; height: 37px; padding: 0 17px; font-size: 12.5px; }
   .block-head { margin-bottom: 6px; }
   .section-title { font-size: 13.5px; }
-  .block-meta { font-size: 9.5px; }
+  .block-meta { font-size: 11px; }
   .region-card { height: 44px; padding: 0 7px; gap: 6px; }
-  .region-copy strong { font-size: 10px; }
+  .region-copy strong { font-size: 11.5px; }
   .region-copy em { display: none; }
   .region-check { width: 16px; height: 16px; }
   .all-region .region-globe { width: 23px; height: 23px; }
-  .param-bar { gap: 8px; padding: 4px 10px; }
-  .param-title { gap: 5px; padding-right: 9px; font-size: 11px; }
-  .param-items { flex-wrap: nowrap; gap: 8px; }
-  .param-item { gap: 4px; font-size: 9.5px; }
-  .param-item select { height: 27px; min-width: 62px; padding: 0 5px; font-size: 10px; }
-  .source-inline { display: none; }
-  .smart-pill { height: 25px; padding: 0 6px; font-size: 9px; }
-  .param-note { font-size: 9px; }
-  .start-btn { height: 34px; padding: 0 18px; font-size: 12px; }
+  .dashboard-grid { gap: 6px; }
   .stats-grid { gap: 6px; }
+  .stats-grid { flex-basis: 76px; }
+  .charts-grid { height: 138px; }
   .stat-card { padding: 7px 9px 5px; }
   .stat-icon { width: 26px; height: 26px; }
-  .stat-label { font-size: 10.5px; }
+  .stat-label { font-size: 11.5px; }
   .stat-value { font-size: 20px; }
   .chart-card { padding: 8px 9px 2px; }
   .logs-card { min-height: 148px; padding: 8px 10px 5px; }
-  .log-row { height: 19px; }
+  .log-row { height: auto; min-height: 22px; }
   .summary-card { min-height: 148px; padding: 9px 10px 7px; }
   .summary-icon { width: 32px; height: 32px; }
   .summary-title { font-size: 13px; }
   .summary-progress { margin-top: 7px; }
   .coverage-list { margin-top: 4px; }
   .summary-actions { padding-top: 8px; }
-  .overview-footer { font-size: 9px; }
+  .overview-footer { font-size: 10.5px; }
 }
 
 @media (max-width: 1199px) {
   .overview-page { padding-left: 14px; padding-right: 14px; }
-  .hero { padding: 12px 20px; }
-  .hero-en { display: none; }
-  .dashboard-grid { grid-template-columns: 1fr; }
+  .hero {
+    flex-basis: auto;
+    height: auto;
+    min-height: 104px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 12px;
+    padding: 12px 18px;
+  }
+  .hero-params { grid-column: 1 / -1; grid-row: 2; }
+  .hero-start { grid-column: 2; grid-row: 1; }
+  .hero-param-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hero-param :deep(.app-select) { width: 100%; }
   .charts-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .charts-grid > .chart-card:last-child { grid-column: auto; }
-  .bottom-grid { grid-template-columns: 1fr; }
+  .bottom-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .summary-card { min-height: 0; }
 }
 
 @media (max-width: 1320px) {
-  .param-note { display: none; }
-  .param-items { gap: 7px; }
-  .param-item select { min-width: 58px; }
+  .hero { gap: 10px; padding-left: 15px; padding-right: 15px; }
+  .hero-param-grid { gap: 5px; }
 }
 
 @media (max-height: 820px) {
   .coverage-chips { gap: 3px 5px; }
-  .coverage-chip { height: 24px; font-size: 10px; }
+  .coverage-chip { height: 24px; font-size: 11px; }
 }
 
 @media (max-width: 1080px) {
+  .overview-page { overflow-y: auto; }
   .region-grid, .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .param-bar { flex-wrap: wrap; }
-  .charts-grid { grid-template-columns: 1fr; }
-  .charts-grid > .chart-card:last-child { grid-column: auto; }
+  .stats-grid { flex: 0 0 auto; grid-auto-rows: 78px; }
+  .charts-grid { grid-template-columns: 1fr; height: auto; }
+  .chart-card { height: 146px; }
+  .bottom-grid { grid-template-columns: 1fr; }
 }
 </style>
 

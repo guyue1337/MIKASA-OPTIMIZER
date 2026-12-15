@@ -31,6 +31,7 @@ import type {
   RetestOutcome,
   SourceOverview,
   UrlSource,
+  UpdateCheckResult,
 } from './types'
 
 export const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -119,4 +120,5 @@ export const api = {
   speedSourceCompare: (ip: string, port: number) =>
     invoke<SpeedSourceCompare>('speed_source_compare', { ip, port }),
   appInfo: () => invoke<{ version: string; dataDir: string; dbPath: string }>('app_info'),
+  checkForUpdate: () => invoke<UpdateCheckResult>('check_for_update'),
 }

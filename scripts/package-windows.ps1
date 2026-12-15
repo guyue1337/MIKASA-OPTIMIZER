@@ -15,8 +15,7 @@ $version = (Get-Content -Raw -Encoding utf8 -LiteralPath $configPath | ConvertFr
 $outDir = Join-Path $root 'artifacts\local-release'
 $portableSource = Join-Path $root 'src-tauri\target\release\mikasa-optimizer.exe'
 $nsisDir = Join-Path $root 'src-tauri\target\release\bundle\nsis'
-$msiDir = Join-Path $root 'src-tauri\target\release\bundle\msi'
-$buildArguments = @('run', 'tauri', 'build', '--', '--bundles', 'nsis,msi')
+$buildArguments = @('run', 'tauri', 'build', '--', '--bundles', 'nsis')
 
 Write-Host 'MIKASA OPTIMIZER Windows release collection'
 Write-Host "Version: $version"
@@ -29,7 +28,6 @@ if (-not $Build) {
     Write-Host 'Run with -Build to create the local release collection.'
     Write-Host "Portable source: $portableSource"
     Write-Host "NSIS source:     $nsisDir"
-    Write-Host "MSI source:      $msiDir"
     exit 0
 }
 
@@ -77,25 +75,16 @@ $nsis = Get-ChildItem -LiteralPath $nsisDir -Filter "*.exe" -ErrorAction Silentl
     Where-Object { $_.Name -like "*_${version}_*" } |
     Sort-Object LastWriteTime -Descending |
     Select-Object -First 1
-$msi = Get-ChildItem -LiteralPath $msiDir -Filter "*.msi" -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -like "*_${version}_*" } |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
 
 if (-not $nsis) {
     throw "NSIS installer for version $version not found under $nsisDir"
 }
-if (-not $msi) {
-    throw "MSI installer for version $version not found under $msiDir"
-}
 
 $portableDest = Join-Path $outDir "MIKASA_OPTIMIZER_${version}_x64_portable.exe"
 $setupDest = Join-Path $outDir "MIKASA_OPTIMIZER_${version}_x64_setup.exe"
-$msiDest = Join-Path $outDir "MIKASA_OPTIMIZER_${version}_x64.msi"
 
 Copy-Item -LiteralPath $portableSource -Destination $portableDest -Force
 Copy-Item -LiteralPath $nsis.FullName -Destination $setupDest -Force
-Copy-Item -LiteralPath $msi.FullName -Destination $msiDest -Force
 
 $portableDir = Join-Path $outDir "MIKASA_OPTIMIZER_${version}_x64_portable"
 New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
@@ -113,7 +102,7 @@ if (Test-Path -LiteralPath $portableZip) {
 }
 Compress-Archive -Path (Join-Path $portableDir '*') -DestinationPath $portableZip -CompressionLevel Optimal
 
-$artifacts = @($portableDest, $portableZip, $setupDest, $msiDest)
+$artifacts = @($portableDest, $portableZip, $setupDest)
 $hashLines = foreach ($artifact in $artifacts) {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $artifact).Hash.ToLowerInvariant()
     "$hash  $([System.IO.Path]::GetFileName($artifact))"
@@ -131,8 +120,7 @@ $infoPath = Join-Path $outDir 'build-info.txt'
     "rustc: $(& rustc --version)",
     "Portable: $([System.IO.Path]::GetFileName($portableDest))",
     "Portable ZIP: $([System.IO.Path]::GetFileName($portableZip))",
-    "NSIS: $([System.IO.Path]::GetFileName($setupDest))",
-    "MSI: $([System.IO.Path]::GetFileName($msiDest))"
+    "NSIS: $([System.IO.Path]::GetFileName($setupDest))"
 ) | Set-Content -LiteralPath $infoPath -Encoding utf8
 
 Write-Host ''

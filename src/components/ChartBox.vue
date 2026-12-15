@@ -9,24 +9,48 @@ const props = withDefaults(defineProps<{ option: Record<string, unknown>; height
 const root = ref<HTMLDivElement | null>(null)
 let chart: echarts.ECharts | null = null
 let observer: ResizeObserver | null = null
+let pixelRatio = 1
 
 function render() {
   if (!chart || !props.option) return
   chart.setOption(props.option as never, true)
 }
 
+function currentPixelRatio() {
+  return Math.max(1, window.devicePixelRatio || 1)
+}
+
+function initChart() {
+  if (!root.value) return
+  chart?.dispose()
+  pixelRatio = currentPixelRatio()
+  chart = echarts.init(root.value, undefined, { renderer: 'canvas', devicePixelRatio: pixelRatio })
+  render()
+}
+
+function handleResize() {
+  if (!chart) return
+  const next = currentPixelRatio()
+  if (Math.abs(next - pixelRatio) > 0.01) {
+    initChart()
+    return
+  }
+  chart.resize()
+}
+
 onMounted(() => {
   if (!root.value) return
-  chart = echarts.init(root.value, undefined, { renderer: 'canvas' })
-  render()
-  observer = new ResizeObserver(() => chart?.resize())
+  initChart()
+  observer = new ResizeObserver(handleResize)
   observer.observe(root.value)
+  window.addEventListener('resize', handleResize)
 })
 
 watch(() => props.option, render, { deep: true })
 
 onBeforeUnmount(() => {
   observer?.disconnect()
+  window.removeEventListener('resize', handleResize)
   chart?.dispose()
   chart = null
 })

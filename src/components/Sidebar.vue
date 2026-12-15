@@ -247,8 +247,8 @@ function go(key: ViewKey) {
 
 .brand-sub {
   margin-top: 3px;
-  font-size: 7.5px;
-  letter-spacing: 0.245em;
+  font-size: 10px;
+  letter-spacing: 0.16em;
   color: #7e91bd;
 }
 
@@ -281,7 +281,7 @@ function go(key: ViewKey) {
   color: #8b97b8;
   background: transparent;
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   transition: 0.16s ease;
 }
@@ -363,7 +363,7 @@ function go(key: ViewKey) {
   gap: 8px;
   align-items: flex-start;
   color: #7c8bb5;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.65;
 }
 
@@ -380,8 +380,8 @@ function go(key: ViewKey) {
   gap: 8px;
   margin-top: 16px;
   color: #536184;
-  font-size: 9px;
-  letter-spacing: 0.12em;
+  font-size: 11px;
+  letter-spacing: 0.08em;
 }
 
 .footer-dot {
@@ -434,13 +434,13 @@ function go(key: ViewKey) {
 
 .donate-copy strong {
   color: #f2e6ff;
-  font-size: 10.5px;
+  font-size: 11.5px;
   letter-spacing: 0.04em;
 }
 
 .donate-copy em {
   color: #a392bb;
-  font-size: 8px;
+  font-size: 10.5px;
   font-style: normal;
 }
 

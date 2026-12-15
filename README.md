@@ -4,7 +4,7 @@ Windows 与 Android 桌面级 Cloudflare 多地区 IP 优选工具。
 
 真实 TCP、HTTPS、colo、延迟与下载测速，支持七地区筛选、结果导出、GitHub 订阅上传和历史复测。
 
-> 当前发布：`v1.1.1`
+> 当前发布：`v1.1.2`
 > 授权方式：非商业使用，禁止商用。
 
 ## 界面预览
@@ -12,10 +12,6 @@ Windows 与 Android 桌面级 Cloudflare 多地区 IP 优选工具。
 **Windows · 九页总览**
 
 ![Windows 九页界面](docs/screenshots/00-overview-nine.png)
-
-**Android · 九页总览**
-
-![Android 九页界面](docs/screenshots/android-00-overview-nine.png)
 
 ## 已实现功能
 
@@ -27,15 +23,23 @@ Windows 与 Android 桌面级 Cloudflare 多地区 IP 优选工具。
 - 结果导出：TXT / CSV、按地区 / 速度 / 延迟筛选、每地区前 5 / 前 10 / 前 30 / 全部，备注字段自由组合。
 - GitHub 上传：支持覆盖全部或追加更新，自动生成 raw / jsDelivr 直链。
 - 地区排名：真实 colo、城市、延迟、下载速度、丢包率，支持排序与复测。
-- 三笠深色主题 UI，支持浅色模式与高 DPI 缩放。
+- 三笠蓝紫深色主题 UI，重做总览参数栏、自绘下拉菜单、统一卡片栅格与高 DPI 字体显示；2K / 4K 屏幕自动适配。
+- 自动检查更新：启动后静默比对 GitHub Releases，状态栏提示新版本，设置页支持手动检查、关闭自动检测与打开发布页。
 
 ## 下载与安装
 
 前往 [Releases](../../releases/latest) 下载：
 
-- `MIKASA_OPTIMIZER_1.1.1_x64_setup.exe`：Windows 安装版，安装到当前用户目录，不需要管理员权限。
-- `MIKASA_OPTIMIZER_1.1.1_x64_portable.zip`：Windows 便携版，解压后双击 `三笠优选.exe`。
-- `MIKASA_OPTIMIZER_1.1.1_android.apk`：Android 安装包。
+- `MIKASA_OPTIMIZER_1.1.2_x64_setup.exe`：Windows 安装版，安装到当前用户目录，不需要管理员权限。
+- `MIKASA_OPTIMIZER_1.1.2_x64_portable.zip`：Windows 便携版，解压后双击 `三笠优选.exe`。
+- `MIKASA_OPTIMIZER_1.1.2_android.apk`：Android 安装包。
+
+## 软件更新
+
+- Windows 与 Android 启动时都会检查 GitHub Releases；可在设置页关闭“启动时自动检测更新”。
+- Windows 发现新版本后会显示提示并提供下载入口。
+- Android 发现新版本后可在应用内下载官方 APK，并交给系统安装器确认安装；首次安装未知来源更新时需要在系统设置中允许。
+- 更新检查只读取公开的版本信息，不上传本地配置、测速结果或凭据。
 
 **Windows 系统要求**
 
@@ -59,7 +63,7 @@ Windows 数据库位置：
 
 1. 启动软件，等待顶部显示省份与运营商；识别失败可点「重新检测」。
 2. 进入「IP 来源」，导入本地 TXT、CM IP 库、Cloudflare 官方段、GitHub Raw、FOFA 或社区公开源。
-3. 回到「总览」，选择地区、每地区保留数量、端口、并发、延迟上限、下载时长和测速地址。
+3. 回到「总览」，在顶部参数栏选择每地区保留、测速数量、端口、并发、延迟上限和测速地址。
 4. 点击「开始优选」，在「扫描任务」查看 TCP、HTTPS、colo、延迟、下载与错误日志。
 5. 扫描结束后进入「地区排名」查看结果，再到「结果导出」筛选并导出。
 
