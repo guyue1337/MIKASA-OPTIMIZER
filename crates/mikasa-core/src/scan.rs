@@ -67,6 +67,14 @@ impl ScanControl {
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
     }
+
+    pub fn cancellation_flag(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+
+    pub fn paused_flag(&self) -> Arc<AtomicBool> {
+        self.paused.clone()
+    }
 }
 
 impl ScanHandle for ScanControl {
@@ -292,6 +300,21 @@ mod tests {
     }
 
     #[test]
+    fn unselected_preferred_colo_is_grouped_into_global_download_shortlist() {
+        let selected_hk = vec!["hk".to_string()];
+        let nrt_region = crate::region::region_for_any_colo("NRT").expect("NRT region");
+        let group = crate::region::effective_region_group(nrt_region, &selected_hk).to_string();
+        assert_eq!(group, "global");
+
+        let candidates = vec![DownloadCandidateRef {
+            group,
+            latency_ms: 45.0,
+        }];
+        let jobs = select_download_candidates(&candidates, &selected_hk, 1);
+        assert_eq!(jobs, vec![0]);
+    }
+
+    #[test]
     fn formal_ranking_uses_score_order_and_region_quota() {
         let rows = vec![
             result("jp-1", "jp", 1.0, 100.0, 0.0),
@@ -311,11 +334,14 @@ mod tests {
     #[test]
     fn control_pause_resume_cancel_are_independent() {
         let control = ScanControl::new();
+        let paused = control.paused_flag();
         control.pause();
         assert!(control.is_paused());
+        assert!(paused.load(Ordering::Relaxed));
         assert!(!control.is_cancelled());
         control.resume();
         assert!(!control.is_paused());
+        assert!(!paused.load(Ordering::Relaxed));
         control.cancel();
         assert!(control.is_cancelled());
     }

@@ -84,7 +84,21 @@ fn log(app: &AppHandle, state: &AppState, scan_id: &str, level: &str, message: &
 }
 
 fn emit_progress(app: &AppHandle, progress: &Arc<Mutex<ScanProgress>>, state: &AppState) {
-    let snapshot = progress.lock().map(|p| p.clone()).unwrap_or_default();
+    let snapshot = progress
+        .lock()
+        .map(|p| {
+            let mut snapshot = p.clone();
+            if snapshot.status == "running" || snapshot.status == "paused" {
+                snapshot.status = if state.paused.load(Ordering::Relaxed) {
+                    "paused"
+                } else {
+                    "running"
+                }
+                .to_string();
+            }
+            snapshot
+        })
+        .unwrap_or_default();
     if let Ok(mut last) = state.last_progress.lock() {
         *last = Some(snapshot.clone());
     }
@@ -93,6 +107,44 @@ fn emit_progress(app: &AppHandle, progress: &Arc<Mutex<ScanProgress>>, state: &A
 
 fn is_cancelled(cancel: &Arc<AtomicBool>) -> bool {
     cancel.load(Ordering::Relaxed)
+}
+
+async fn wait_cancelled_flag(cancel: Arc<AtomicBool>) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn wait_while_paused_flag(paused: &Arc<AtomicBool>, cancel: &Arc<AtomicBool>) -> bool {
+    while paused.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Relaxed) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    cancel.load(Ordering::Relaxed)
+}
+
+enum NextOrCancel<T> {
+    Item(T),
+    Ended,
+    Cancelled,
+}
+
+/// 等待流中的下一项，同时响应取消；取消分支胜出后外层会 drop 整个流，
+/// 从而中止所有已经并发派发的 TCP/HTTPS/下载请求。
+async fn next_or_cancel<S>(stream: &mut S, cancel: &Arc<AtomicBool>) -> NextOrCancel<S::Item>
+where
+    S: futures_util::Stream + Unpin,
+{
+    tokio::select! {
+        biased;
+        _ = wait_cancelled_flag(cancel.clone()) => NextOrCancel::Cancelled,
+        item = stream.next() => match item {
+            Some(item) => NextOrCancel::Item(item),
+            None => NextOrCancel::Ended,
+        },
+    }
 }
 
 /// 在阶段循环之间响应暂停：暂停期间不拉取新的测试任务，已经发出的请求会自然完成。
@@ -172,6 +224,25 @@ fn score_for(v: &Verified, speed_limit: f64) -> f64 {
         v.latency.loss_pct,
         speed_limit,
     )
+}
+
+/// 下载请求只要完整成功就保留为参考候选（速度不足标记为 speed_below），
+/// 与 Android FFI 保持同一语义，供稳定性复测和最终参考结果使用。
+fn record_download_probe(
+    verified: &mut Verified,
+    probe: &speedtest::DownloadProbe,
+    speed_limit_mb_s: f64,
+) -> &'static str {
+    if probe.ok {
+        verified.download = Some(probe.clone());
+        if probe.mb_s >= speed_limit_mb_s {
+            "download_ok"
+        } else {
+            "speed_below"
+        }
+    } else {
+        "download_failed"
+    }
 }
 
 fn select_download_jobs(
@@ -260,13 +331,27 @@ pub async fn run_scan(
 
     // Phase 1: TCP reachability
     let tcp_conc = req.concurrency.clamp(1, 256);
+    let tcp_timeout = settings.tcp_timeout_ms;
+    let pause_for_tcp = state.paused.clone();
+    let cancel_for_tcp = cancel.clone();
     let mut tcp_ok: Vec<Candidate> = Vec::new();
-    let mut tcp_stream = stream::iter(candidates.clone().into_iter().map(|c| {
-        let timeout = settings.tcp_timeout_ms;
+    let mut tcp_stream = stream::iter(candidates.clone().into_iter().map(move |c| {
+        let paused = pause_for_tcp.clone();
+        let cancellation = cancel_for_tcp.clone();
         async move {
+            if wait_while_paused_flag(&paused, &cancellation).await {
+                return (
+                    c,
+                    speedtest::TcpProbe {
+                        ok: false,
+                        error: "扫描已取消".to_string(),
+                        ..Default::default()
+                    },
+                );
+            }
             let ip = speedtest::parse_ip(&c.ip);
             let probe = match ip {
-                Ok(ip) => speedtest::tcp_probe(ip, c.port, timeout).await,
+                Ok(ip) => speedtest::tcp_probe(ip, c.port, tcp_timeout).await,
                 Err(e) => speedtest::TcpProbe {
                     ok: false,
                     error: e,
@@ -278,11 +363,11 @@ pub async fn run_scan(
     }))
     .buffer_unordered(tcp_conc);
     let mut done = 0usize;
-    while let Some((candidate, probe)) = tcp_stream.next().await {
-        wait_while_paused(&app, &state, &progress, &cancel, &scan_id).await;
-        if is_cancelled(&cancel) {
-            break;
-        }
+    loop {
+        let (candidate, probe) = match next_or_cancel(&mut tcp_stream, &cancel).await {
+            NextOrCancel::Item(item) => item,
+            NextOrCancel::Cancelled | NextOrCancel::Ended => break,
+        };
         done += 1;
         if probe.ok {
             tcp_ok.push(candidate.clone());
@@ -291,6 +376,7 @@ pub async fn run_scan(
                 p.tcp_tested = done;
                 p.tcp_passed = p.tcp_ok;
                 p.tested = done;
+                p.total = candidates.len();
                 if let Some(stat) = p
                     .region_stats
                     .iter_mut()
@@ -303,12 +389,15 @@ pub async fn run_scan(
         } else {
             if let Ok(mut p) = progress.lock() {
                 p.tcp_tested = done;
+                p.tested = done;
+                p.total = candidates.len();
             }
             save_candidate_status(&state, &candidate, "tcp_failed", None, None, None, None, "");
         }
         if done % 25 == 0 || done == candidates.len() {
             if let Ok(mut p) = progress.lock() {
                 p.tested = done;
+                p.total = candidates.len();
                 p.message = format!("TCP 连通性：{done}/{}，成功 {}", candidates.len(), p.tcp_ok);
             }
             emit_progress(&app, &progress, &state);
@@ -344,24 +433,30 @@ pub async fn run_scan(
     if let Ok(mut p) = progress.lock() {
         p.phase = "https".to_string();
         p.message = "正在验证 HTTPS 与 Cloudflare colo".to_string();
+        p.total = tcp_ok.len();
         p.tested = 0;
     }
     emit_progress(&app, &progress, &state);
-    // HTTPS/trace 阶段也会建立 TLS 连接；并发过高会让家用路由排队并污染延迟，
-    // 因此上限压到 32，保证后续 TCP RTT 接近 v2rayN 的顺序测速结果。
-    let https_conc = req.concurrency.clamp(4, 32);
-    // TCP 握手很轻，但并发过高仍会让本机 NAT / 路由器排队，测出的 RTT 会虚高。
-    // 用独立的小并发闸门测延迟，才能对齐 v2rayN 的 tcping 结果。
-    let latency_conc = (req.concurrency / 8).clamp(4, 10);
-    let latency_gate = Arc::new(tokio::sync::Semaphore::new(latency_conc));
-    // 所有通过 colo + 多轮延迟的候选都进入下载候选池；延迟上限只在最终筛选时应用
+    // 参考 v2rayN RealPing：HTTPS / colo 校验与真连接延迟使用同一低并发槽位，
+    // 避免高并发 trace 流量与真连接测量互相排队，污染延迟与抖动。
+    let probe_conc = (req.concurrency / 8).clamp(1, 10);
+    // 所有通过 colo + 多轮真连接延迟的候选都进入下载候选池；延迟上限只在最终筛选时应用
     let mut verified_all: Vec<Verified> = Vec::new();
-    let mut https_stream = stream::iter(tcp_ok.clone().into_iter().map(|c| {
+    let cancel_for_probe = cancel.clone();
+    let pause_for_probe = state.paused.clone();
+    let mut https_stream = stream::iter(tcp_ok.clone().into_iter().map(move |c| {
         let timeout = settings.https_timeout_ms;
-        let tcp_timeout = settings.tcp_timeout_ms;
         let rounds = req.latency_rounds.clamp(1, 10);
-        let gate = latency_gate.clone();
+        let cancellation = cancel_for_probe.clone();
+        let paused = pause_for_probe.clone();
         async move {
+            if wait_while_paused_flag(&paused, &cancellation).await {
+                return (
+                    c,
+                    speedtest::TraceProbe::default(),
+                    speedtest::LatencyProbe::default(),
+                );
+            }
             let ip = match speedtest::parse_ip(&c.ip) {
                 Ok(ip) => ip,
                 Err(e) => {
@@ -375,41 +470,61 @@ pub async fn run_scan(
                     )
                 }
             };
-            let trace = speedtest::trace_probe(ip, c.port, timeout).await;
+            let trace = match tokio::select! {
+                biased;
+                _ = wait_cancelled_flag(cancellation.clone()) => None,
+                result = speedtest::trace_probe(ip, c.port, timeout) => Some(result),
+            } {
+                Some(result) => result,
+                None => {
+                    return (
+                        c,
+                        speedtest::TraceProbe::default(),
+                        speedtest::LatencyProbe::default(),
+                    )
+                }
+            };
             if !trace.ok {
                 return (c, trace, speedtest::LatencyProbe::default());
             }
-            let latency = match gate.acquire_owned().await {
-                Ok(_permit) => speedtest::tcp_latency_probe(ip, c.port, rounds, tcp_timeout).await,
-                Err(_) => speedtest::LatencyProbe::default(),
+            let latency = match tokio::select! {
+                biased;
+                _ = wait_cancelled_flag(cancellation) => None,
+                result = speedtest::real_ping_probe_with_initial(
+                    ip,
+                    c.port,
+                    rounds,
+                    timeout,
+                    Some(trace.elapsed_ms),
+                ) => Some(result),
+            } {
+                Some(result) => result,
+                None => speedtest::LatencyProbe::default(),
             };
             (c, trace, latency)
         }
     }))
-    .buffer_unordered(https_conc);
+    .buffer_unordered(probe_conc);
     let total_https = tcp_ok.len();
     done = 0;
-    while let Some((candidate, trace, latency)) = https_stream.next().await {
-        wait_while_paused(&app, &state, &progress, &cancel, &scan_id).await;
-        if is_cancelled(&cancel) {
-            break;
-        }
+    loop {
+        let (candidate, trace, latency) = match next_or_cancel(&mut https_stream, &cancel).await {
+            NextOrCancel::Item(item) => item,
+            NextOrCancel::Cancelled | NextOrCancel::Ended => break,
+        };
         done += 1;
         if trace.ok {
             let region = region_for_any_colo(&trace.colo);
             if let Some(key) = region {
-                let group_key = if key == "unknown" {
-                    "unknown"
-                } else if regions.iter().any(|value| value == key) {
-                    key
-                } else {
-                    "global"
-                };
+                let group_key =
+                    mikasa_core::effective_region_group(key, &regions).to_string();
                 if let Ok(mut p) = progress.lock() {
                     p.https_ok += 1;
                     p.colo_ok += 1;
                     p.https_tested = done;
                     p.https_passed = p.https_ok;
+                    p.tested = done;
+                    p.total = total_https;
                     if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == group_key) {
                         // 无初始地区标签的候选（如 CM 库）只有拿到真实 colo 后才知道归属；
                         // 把它补记到实际地区池，避免地区表出现「候选 0 / TCP 0 但 HTTPS 47」。
@@ -430,6 +545,8 @@ pub async fn run_scan(
                         p.latency_ok += 1;
                         p.latency_tested += 1;
                         p.latency_passed += 1;
+                        p.tested = done;
+                        p.total = total_https;
                         if !within_limit {
                             p.latency_eliminated += 1;
                         }
@@ -447,7 +564,7 @@ pub async fn run_scan(
                         trace: trace.clone(),
                         latency: latency.clone(),
                         download: None,
-                        stability: 100.0,
+                        stability: (100.0 - latency.loss_pct).clamp(0.0, 100.0),
                         score: 0.0,
                         below_limit: !within_limit,
                     });
@@ -471,13 +588,12 @@ pub async fn run_scan(
                         &scan_id,
                         if within_limit { "success" } else { "info" },
                         &format!(
-                            "{}:{} → {} {} · TCP {:.1} ms · HTTPS 请求 {:.0} ms · 抖动 {:.1} ms · 丢包 {:.0}%{}",
+                            "{}:{} → {} {} · 真连接 {:.1} ms · 抖动 {:.1} ms · 丢包 {:.0}%{}",
                             candidate.ip,
                             candidate.port,
                             trace.colo,
                             node_display_name(key, &trace.colo),
                             latency.avg_ms,
-                            trace.elapsed_ms,
                             latency.jitter_ms,
                             latency.loss_pct,
                             if within_limit { String::new() } else { format!(" · 超出延迟上限 {:.0} ms，仅展示不导出", req.latency_limit_ms) }
@@ -486,6 +602,8 @@ pub async fn run_scan(
                 } else {
                     if let Ok(mut p) = progress.lock() {
                         p.latency_tested += 1;
+                        p.tested = done;
+                        p.total = total_https;
                     }
                     save_candidate_status(
                         &state,
@@ -518,6 +636,10 @@ pub async fn run_scan(
                     );
                 }
             } else {
+                if let Ok(mut p) = progress.lock() {
+                    p.tested = done;
+                    p.total = total_https;
+                }
                 save_candidate_status(
                     &state,
                     &candidate,
@@ -540,6 +662,10 @@ pub async fn run_scan(
                 );
             }
         } else {
+            if let Ok(mut p) = progress.lock() {
+                p.tested = done;
+                p.total = total_https;
+            }
             save_candidate_status(
                 &state,
                 &candidate,
@@ -576,6 +702,7 @@ pub async fn run_scan(
                 .unwrap_or((0, 0, 0, 0, 0));
             if let Ok(mut p) = progress.lock() {
                 p.tested = done;
+                p.total = total_https;
                 p.https_tested = done;
                 p.https_passed = h;
                 p.message = format!(
@@ -638,23 +765,16 @@ pub async fn run_scan(
     }
 
     // Phase 3: actual download tests for a surplus shortlist in every region
-    // 注意：不要在这里把 p.tested 归零，否则任务数为 0 或下载很慢时界面会一直停在 0% / 上一阶段总数。
-    if let Ok(mut p) = progress.lock() {
-        p.phase = "download".to_string();
-        p.message = format!(
-            "正在按地区筛选下载测速候选（{} 个已通过延迟）",
-            verified_all.len()
-        );
-        p.tested = p.total;
-    }
-    emit_progress(&app, &progress, &state);
-    // 下载测速默认只保留每个地区 TCP 延迟最快的前 30 个候选，
+    // 下载测速默认只保留每个地区真连接延迟最快的前 30 个候选，
     // 用户可在 20 / 30 / 50 / 100 / 全部之间调整。0 表示不限制。
     // 地区分组与排名页一致：七个首选地区各自一组，全球其他与未知地区各一组。
     let download_top = req.download_top_per_region;
     let download_jobs = select_download_jobs(&verified_all, &regions, download_top);
     let total_downloads = download_jobs.len();
     if let Ok(mut p) = progress.lock() {
+        p.phase = "download".to_string();
+        p.total = total_downloads;
+        p.tested = 0;
         p.message = format!("正在执行真实下载测速（{total_downloads} 个候选）");
     }
     emit_progress(&app, &progress, &state);
@@ -720,11 +840,26 @@ pub async fn run_scan(
     let duration = req.download_seconds.clamp(2, 60);
     let min_bytes = req.min_download_bytes.max(64 * 1024);
     let download_snapshot = verified_all.clone();
-    let mut download_stream = stream::iter(download_jobs.into_iter().map(|idx| {
+    let pause_for_download = state.paused.clone();
+    let cancel_for_download = cancel.clone();
+    let mut download_stream = stream::iter(download_jobs.into_iter().map(move |idx| {
         let item = download_snapshot[idx].clone();
         let primary = primary_url.clone();
         let backup = backup_url.clone();
+        let paused = pause_for_download.clone();
+        let cancellation = cancel_for_download.clone();
         async move {
+            if wait_while_paused_flag(&paused, &cancellation).await {
+                return (
+                    idx,
+                    item,
+                    speedtest::DownloadProbe {
+                        error: "扫描已取消".to_string(),
+                        ..Default::default()
+                    },
+                    String::new(),
+                );
+            }
             let ip = match speedtest::parse_ip(&item.candidate.ip) {
                 Ok(ip) => ip,
                 Err(e) => {
@@ -742,7 +877,11 @@ pub async fn run_scan(
             let first =
                 speedtest::download_probe(ip, item.candidate.port, &primary, duration, min_bytes)
                     .await;
-            if first.ok || backup.trim().is_empty() || backup == primary {
+            if first.ok
+                || backup.trim().is_empty()
+                || backup == primary
+                || is_cancelled(&cancellation)
+            {
                 (idx, item, first, String::new())
             } else {
                 let second = speedtest::download_probe(
@@ -761,23 +900,27 @@ pub async fn run_scan(
     done = 0;
     let mut download_ok = 0usize;
     let mut speed_ok = 0usize;
-    while let Some((idx, item, probe, via)) = download_stream.next().await {
-        wait_while_paused(&app, &state, &progress, &cancel, &scan_id).await;
-        if is_cancelled(&cancel) {
-            break;
-        }
+    loop {
+        let (idx, item, probe, via) = match next_or_cancel(&mut download_stream, &cancel).await {
+            NextOrCancel::Item(item) => item,
+            NextOrCancel::Cancelled | NextOrCancel::Ended => break,
+        };
         done += 1;
-        let status;
+        let status = record_download_probe(
+            &mut verified_all[idx],
+            &probe,
+            req.speed_limit_mb_s,
+        );
         if probe.ok && probe.mb_s >= req.speed_limit_mb_s {
             speed_ok += 1;
             download_ok += 1;
-            status = "download_ok";
-            verified_all[idx].download = Some(probe.clone());
             if let Ok(mut p) = progress.lock() {
                 p.download_ok += 1;
                 p.speed_ok += 1;
                 p.download_tested = done;
                 p.download_passed = p.download_ok;
+                p.total = total_downloads;
+                p.tested = done;
                 if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == item.region) {
                     stat.download_ok += 1;
                     stat.speed_ok += 1;
@@ -816,9 +959,6 @@ pub async fn run_scan(
         } else {
             if probe.ok {
                 download_ok += 1;
-                status = "speed_below";
-            } else {
-                status = "download_failed";
             }
             save_candidate_status(
                 &state,
@@ -849,6 +989,7 @@ pub async fn run_scan(
             );
         }
         if let Ok(mut p) = progress.lock() {
+            p.total = total_downloads;
             p.tested = done;
             p.message = format!("真实下载测速：{done}/{total_downloads}，通过 {speed_ok}");
         }
@@ -870,7 +1011,7 @@ pub async fn run_scan(
         return Err(if colo == 0 {
             "没有任何候选通过 HTTPS Cloudflare 握手并识别到 colo。请确认网络未被代理/VPN 劫持，并优先使用 443 端口的候选 IP。".to_string()
         } else {
-            format!("有 {colo} 个候选识别到 colo，但没有候选完成多轮延迟测试或对应地区未勾选，因此无可下载测速对象。请勾选目标地区后重试。")
+            format!("有 {colo} 个候选识别到 colo，但没有候选完成多轮真连接延迟测试或对应地区未勾选，因此无可下载测速对象。请勾选目标地区后重试。")
         });
     }
     // 有候选可测但全部未达标：不中断扫描，继续完成稳定性与统计，最终以 0 结果结束并保留全过程证据
@@ -897,20 +1038,18 @@ pub async fn run_scan(
             finish_cancelled(&app, &state, &progress, &scan_id, candidates.len());
             return Ok(());
         }
-        if let Ok(mut p) = progress.lock() {
-            p.phase = "stability".to_string();
-            p.message = "正在复测稳定性".to_string();
-            p.tested = p.total;
-        }
-        emit_progress(&app, &progress, &state);
         let mut stability_jobs: Vec<usize> = Vec::new();
+        let mut stability_regions: Vec<String> = Vec::new();
         let mut by_region: HashMap<String, Vec<usize>> = HashMap::new();
         for (idx, item) in verified_all.iter().enumerate() {
             if item.download.as_ref().map(|d| d.ok).unwrap_or(false) {
+                if !stability_regions.iter().any(|key| key == &item.region) {
+                    stability_regions.push(item.region.clone());
+                }
                 by_region.entry(item.region.clone()).or_default().push(idx);
             }
         }
-        for key in &regions {
+        for key in &stability_regions {
             if let Some(indices) = by_region.get_mut(key) {
                 indices.sort_by(|a, b| {
                     let da = verified_all[*a]
@@ -930,59 +1069,67 @@ pub async fn run_scan(
             }
         }
         let total_stability = stability_jobs.len();
-        let stability_conc = (req.concurrency / 10).clamp(2, 6);
-        let extra_rounds = req.stability_rounds.min(4);
-        let short_duration = (duration / 3).clamp(3, 6);
-        let short_min = (min_bytes / 2).max(256 * 1024);
+        if total_stability > 0 {
+            if let Ok(mut p) = progress.lock() {
+                p.phase = "stability".to_string();
+                p.total = total_stability;
+                p.tested = 0;
+                p.message = "正在复测 HTTPS 真连接稳定性".to_string();
+            }
+            emit_progress(&app, &progress, &state);
+        }
+        let stability_conc = (req.concurrency / 10).clamp(1, 6);
+        // 每个复测轮次执行 2 次真实 HTTPS 请求（参考 v2rayN RealPing
+        // 的双请求取样节奏），并直接以真实请求成功率计算稳定性。
+        let stability_attempts = req.stability_rounds.clamp(1, 5).saturating_mul(2);
+        let timeout = settings.https_timeout_ms;
         let stability_snapshot = verified_all.clone();
-        let mut stability_stream = stream::iter(stability_jobs.into_iter().map(|idx| {
+        let cancel_for_stability = cancel.clone();
+        let pause_for_stability = state.paused.clone();
+        let mut stability_stream = stream::iter(stability_jobs.into_iter().map(move |idx| {
             let item = stability_snapshot[idx].clone();
-            let primary = primary_url.clone();
-            let timeout = settings.tcp_timeout_ms;
+            let cancellation = cancel_for_stability.clone();
+            let paused = pause_for_stability.clone();
             async move {
+                if wait_while_paused_flag(&paused, &cancellation).await {
+                    return (idx, 0.0);
+                }
                 let ip = match speedtest::parse_ip(&item.candidate.ip) {
                     Ok(ip) => ip,
                     Err(_) => return (idx, 0.0),
                 };
-                let mut success = 0usize;
-                let mut attempts = 0usize;
-                if extra_rounds == 0 {
-                    return (idx, 100.0);
-                }
-                let lat = speedtest::tcp_latency_probe(ip, item.candidate.port, 2, timeout).await;
-                attempts += 1;
-                if lat.ok {
-                    success += 1;
-                }
-                for _ in 0..extra_rounds {
-                    let probe = speedtest::download_probe(
+                let probe = match tokio::select! {
+                    biased;
+                    _ = wait_cancelled_flag(cancellation) => None,
+                    result = speedtest::real_ping_probe(
                         ip,
                         item.candidate.port,
-                        &primary,
-                        short_duration,
-                        short_min,
-                    )
-                    .await;
-                    attempts += 1;
-                    if probe.ok {
-                        success += 1;
-                    }
-                }
-                (idx, success as f64 / attempts.max(1) as f64 * 100.0)
+                        stability_attempts,
+                        timeout,
+                    ) => Some(result),
+                } {
+                    Some(result) => result,
+                    None => return (idx, 0.0),
+                };
+                (
+                    idx,
+                    probe.success as f64 / probe.attempts.max(1) as f64 * 100.0,
+                )
             }
         }))
         .buffer_unordered(stability_conc);
         done = 0;
-        while let Some((idx, stability)) = stability_stream.next().await {
-            wait_while_paused(&app, &state, &progress, &cancel, &scan_id).await;
-            if is_cancelled(&cancel) {
-                break;
-            }
+        loop {
+            let (idx, stability) = match next_or_cancel(&mut stability_stream, &cancel).await {
+                NextOrCancel::Item(item) => item,
+                NextOrCancel::Cancelled | NextOrCancel::Ended => break,
+            };
             done += 1;
             verified_all[idx].stability = stability;
             if let Ok(mut p) = progress.lock() {
-                p.tested = p.total;
-                p.message = format!("稳定性复测：{done}/{total_stability}");
+                p.total = total_stability;
+                p.tested = done;
+                p.message = format!("真连接稳定性复测：{done}/{total_stability}");
             }
             if done % 5 == 0 || done == total_stability {
                 emit_progress(&app, &progress, &state);
@@ -1001,6 +1148,10 @@ pub async fn run_scan(
     }
     for item in &mut verified_all {
         item.score = score_for(item, req.speed_limit_mb_s.max(0.1));
+    }
+    if is_cancelled(&cancel) {
+        finish_cancelled(&app, &state, &progress, &scan_id, candidates.len());
+        return Ok(());
     }
     // 两种状态都保留：passed（全部达标，可正式导出）与 latency_below / speed_below（仅展示，不导出）
     let mut final_results: Vec<ScanResult> = Vec::new();
@@ -1091,6 +1242,10 @@ pub async fn run_scan(
     } else {
         final_results.iter().map(|r| r.speed_mb_s).sum::<f64>() / final_results.len() as f64
     };
+    if is_cancelled(&cancel) {
+        finish_cancelled(&app, &state, &progress, &scan_id, candidates.len());
+        return Ok(());
+    }
     {
         let conn = state.db.lock().map_err(|e| format!("保存结果失败: {e}"))?;
         for r in &final_results {
@@ -1127,6 +1282,7 @@ pub async fn run_scan(
         p.download_passed = download_ok;
         p.final_count = passed_count;
         p.final_selected = passed_count;
+        p.total = candidates.len();
         p.tested = p.total;
         p.finished_at = db::now_text();
         for stat in &mut p.region_stats {
@@ -1372,5 +1528,101 @@ mod tests {
         ];
         let jobs = select_download_jobs(&items, &["jp".to_string(), "hk".to_string()], 2);
         assert_eq!(jobs, vec![1, 2, 3, 4, 5]);
+    }
+
+    #[tokio::test]
+    async fn pause_gate_waits_until_resume() {
+        let paused = Arc::new(AtomicBool::new(true));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let waiter = tokio::spawn({
+            let paused = paused.clone();
+            let cancel = cancel.clone();
+            async move { wait_while_paused_flag(&paused, &cancel).await }
+        });
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(!waiter.is_finished());
+        paused.store(false, Ordering::Relaxed);
+        assert!(!waiter.await.expect("pause gate task"));
+    }
+
+    #[tokio::test]
+    async fn pause_gate_wakes_for_cancel() {
+        let paused = Arc::new(AtomicBool::new(true));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let waiter = tokio::spawn({
+            let paused = paused.clone();
+            let cancel = cancel.clone();
+            async move { wait_while_paused_flag(&paused, &cancel).await }
+        });
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        cancel.store(true, Ordering::Relaxed);
+        assert!(waiter.await.expect("pause gate task"));
+    }
+
+    #[test]
+    fn speed_below_download_is_kept_as_reference_candidate() {
+        let mut item = verified("jp", 100.0, 0.5);
+        item.download = None;
+        let slow = speedtest::DownloadProbe {
+            ok: true,
+            mb_s: 0.5,
+            ..Default::default()
+        };
+        assert_eq!(record_download_probe(&mut item, &slow, 1.0), "speed_below");
+        assert!(item
+            .download
+            .as_ref()
+            .map(|probe| probe.ok && probe.mb_s == 0.5)
+            .unwrap_or(false));
+
+        let failed = speedtest::DownloadProbe::default();
+        item.download = None;
+        assert_eq!(
+            record_download_probe(&mut item, &failed, 1.0),
+            "download_failed"
+        );
+        assert!(item.download.is_none());
+
+        let fast = speedtest::DownloadProbe {
+            ok: true,
+            mb_s: 2.0,
+            ..Default::default()
+        };
+        assert_eq!(record_download_probe(&mut item, &fast, 1.0), "download_ok");
+    }
+
+    #[tokio::test]
+    async fn next_or_cancel_aborts_a_pending_stream() {
+        let mut pending = stream::pending::<usize>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            trigger.store(true, Ordering::Relaxed);
+        });
+        let started = std::time::Instant::now();
+        let outcome = next_or_cancel(&mut pending, &cancel).await;
+        assert!(matches!(outcome, NextOrCancel::Cancelled));
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[tokio::test]
+    async fn next_or_cancel_yields_items_then_end() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut items = stream::iter(vec![1usize, 2]);
+        match next_or_cancel(&mut items, &cancel).await {
+            NextOrCancel::Item(value) => assert_eq!(value, 1),
+            _ => panic!("expected first item"),
+        }
+        match next_or_cancel(&mut items, &cancel).await {
+            NextOrCancel::Item(value) => assert_eq!(value, 2),
+            _ => panic!("expected second item"),
+        }
+        assert!(matches!(
+            next_or_cancel(&mut items, &cancel).await,
+            NextOrCancel::Ended
+        ));
     }
 }

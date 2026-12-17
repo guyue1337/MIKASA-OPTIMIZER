@@ -6,8 +6,8 @@ use mikasa_core::export::{
 };
 use mikasa_core::models::{AppSettings, Candidate, ExportOptions, ScanRequest, ScanResult};
 use mikasa_core::region::{
-    colo_city, group_for_region, node_display_name, region_flag, region_for_any_colo, region_name,
-    REGION_ORDER,
+    colo_city, effective_region_group, node_display_name, region_flag, region_for_any_colo,
+    region_name, REGION_ORDER,
 };
 use mikasa_core::scan::{select_download_candidates, DownloadCandidateRef, ScanControl};
 use mikasa_core::score_for;
@@ -15,10 +15,9 @@ use mikasa_core::speed_source;
 use mikasa_core::speedtest::{self, DownloadProbe, LatencyProbe, TraceProbe};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::Semaphore;
 
 static NEXT_SCAN_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -234,10 +233,13 @@ impl MikasaEngine {
     }
 
     pub fn set_settings_json(&self, json: String) -> Result<String, FfiError> {
-        let settings: AppSettings =
+        let mut settings: AppSettings =
             serde_json::from_str(&json).map_err(|error| FfiError::Validation {
                 detail: format!("设置格式无效: {error}"),
             })?;
+        mikasa_core::normalize_settings(&mut settings);
+        mikasa_core::validate_settings(&settings)
+            .map_err(|detail| FfiError::Validation { detail })?;
         let mut state = self.lock_state()?;
         state.settings = settings;
         state.persist();
@@ -446,29 +448,48 @@ impl MikasaEngine {
         let tcp_conc = request.concurrency.clamp(1, 256);
         let tcp_timeout = settings.tcp_timeout_ms;
         let tcp_candidates = candidates.clone();
-        let mut tcp_stream = stream::iter(tcp_candidates.into_iter().map(|candidate| async move {
-            let probe = match speedtest::parse_ip(&candidate.ip) {
-                Ok(ip) => speedtest::tcp_probe(ip, candidate.port, tcp_timeout).await,
-                Err(error) => speedtest::TcpProbe {
-                    error,
-                    ..Default::default()
-                },
-            };
-            (candidate, probe)
+        let pause_for_tcp = control.paused_flag();
+        let cancel_for_tcp = control.cancellation_flag();
+        let mut tcp_stream = stream::iter(tcp_candidates.into_iter().map(move |candidate| {
+            let paused = pause_for_tcp.clone();
+            let cancellation = cancel_for_tcp.clone();
+            async move {
+                if wait_while_paused_flag(&paused, &cancellation).await {
+                    return (
+                        candidate,
+                        speedtest::TcpProbe {
+                            error: "扫描已取消".to_string(),
+                            ..Default::default()
+                        },
+                    );
+                }
+                let probe = match speedtest::parse_ip(&candidate.ip) {
+                    Ok(ip) => speedtest::tcp_probe(ip, candidate.port, tcp_timeout).await,
+                    Err(error) => speedtest::TcpProbe {
+                        error,
+                        ..Default::default()
+                    },
+                };
+                (candidate, probe)
+            }
         }))
         .buffer_unordered(tcp_conc);
         let mut tcp_ok: Vec<EngineCandidate> = Vec::new();
         let mut done = 0usize;
-        while let Some((candidate, probe)) = tcp_stream.next().await {
-            if wait_or_cancelled(&control).await {
-                return finish_cancelled(&self.state, &observer, &scan_id, &progress, done);
-            }
+        let cancel_for_tcp_loop = control.cancellation_flag();
+        loop {
+            let (candidate, probe) =
+                match next_or_cancel(&mut tcp_stream, &cancel_for_tcp_loop).await {
+                    NextOrCancel::Item(item) => item,
+                    NextOrCancel::Cancelled | NextOrCancel::Ended => break,
+                };
             done += 1;
             if probe.ok {
                 tcp_ok.push(candidate);
                 progress.passed = tcp_ok.len() as u64;
             }
             progress.tested = done as u64;
+            progress.total = total_candidates as u64;
             if done % 25 == 0 || done == total_candidates {
                 progress.message = format!(
                     "TCP 连通性：{}/{}，通过 {}",
@@ -485,7 +506,29 @@ impl MikasaEngine {
                 );
             }
         }
+        if control.is_cancelled() {
+            return finish_cancelled(
+                &self.state,
+                &observer,
+                &scan_id,
+                &progress,
+                done,
+                &started_at,
+                &regions,
+            );
+        }
         if tcp_ok.is_empty() {
+            if control.is_cancelled() {
+                return finish_cancelled(
+                    &self.state,
+                    &observer,
+                    &scan_id,
+                    &progress,
+                    done,
+                    &started_at,
+                    &regions,
+                );
+            }
             return Err("TCP 连通性测试无可用目标，请检查网络或更换 IP 来源".to_string());
         }
         emit_log(
@@ -494,6 +537,17 @@ impl MikasaEngine {
             "success",
             &format!("TCP 测试完成：{}/{} 可连接", tcp_ok.len(), total_candidates),
         );
+        if wait_while_paused_flag(&control.paused_flag(), &control.cancellation_flag()).await {
+            return finish_cancelled(
+                &self.state,
+                &observer,
+                &scan_id,
+                &progress,
+                done,
+                &started_at,
+                &regions,
+            );
+        }
 
         // Phase 2: HTTPS / colo / multi-round latency.
         progress.phase = "https".to_string();
@@ -502,15 +556,19 @@ impl MikasaEngine {
         progress.passed = 0;
         progress.message = "正在验证 HTTPS 与 Cloudflare colo".to_string();
         emit_progress(&observer, &progress);
-        let https_conc = request.concurrency.clamp(4, 32);
-        let latency_conc = (request.concurrency / 8).clamp(4, 10);
-        let latency_gate = Arc::new(Semaphore::new(latency_conc));
-        let https_timeout = settings.https_timeout_ms.max(3000);
+        let probe_conc = (request.concurrency / 8).clamp(1, 10);
+        let cancel_for_probe = control.cancellation_flag();
+        let pause_for_probe = control.paused_flag();
+        let https_timeout = settings.https_timeout_ms;
         let rounds = request.latency_rounds.clamp(1, 10);
         let total_https = tcp_ok.len();
-        let mut https_stream = stream::iter(tcp_ok.into_iter().map(|candidate| {
-            let gate = latency_gate.clone();
+        let mut https_stream = stream::iter(tcp_ok.into_iter().map(move |candidate| {
+            let cancellation = cancel_for_probe.clone();
+            let paused = pause_for_probe.clone();
             async move {
+                if wait_while_paused_flag(&paused, &cancellation).await {
+                    return (candidate, TraceProbe::default(), LatencyProbe::default());
+                }
                 let ip = match speedtest::parse_ip(&candidate.ip) {
                     Ok(ip) => ip,
                     Err(error) => {
@@ -524,30 +582,54 @@ impl MikasaEngine {
                         )
                     }
                 };
-                let trace = speedtest::trace_probe(ip, candidate.port, https_timeout).await;
+                let trace = match tokio::select! {
+                    biased;
+                    _ = wait_cancelled_flag(cancellation.clone()) => None,
+                    result = speedtest::trace_probe(ip, candidate.port, https_timeout) => Some(result),
+                } {
+                    Some(result) => result,
+                    None => {
+                        return (
+                            candidate,
+                            TraceProbe::default(),
+                            LatencyProbe::default(),
+                        )
+                    }
+                };
                 if !trace.ok {
                     return (candidate, trace, LatencyProbe::default());
                 }
-                let latency = match gate.acquire_owned().await {
-                    Ok(_permit) => {
-                        speedtest::tcp_latency_probe(ip, candidate.port, rounds, tcp_timeout).await
-                    }
-                    Err(_) => LatencyProbe::default(),
+                let latency = match tokio::select! {
+                    biased;
+                    _ = wait_cancelled_flag(cancellation) => None,
+                    result = speedtest::real_ping_probe_with_initial(
+                        ip,
+                        candidate.port,
+                        rounds,
+                        https_timeout,
+                        Some(trace.elapsed_ms),
+                    ) => Some(result),
+                } {
+                    Some(result) => result,
+                    None => LatencyProbe::default(),
                 };
                 (candidate, trace, latency)
             }
         }))
-        .buffer_unordered(https_conc);
+        .buffer_unordered(probe_conc);
         let mut verified: Vec<Verified> = Vec::new();
         done = 0;
-        while let Some((candidate, trace, latency)) = https_stream.next().await {
-            if wait_or_cancelled(&control).await {
-                return finish_cancelled(&self.state, &observer, &scan_id, &progress, done);
-            }
+        let cancel_for_https_loop = control.cancellation_flag();
+        loop {
+            let (candidate, trace, latency) =
+                match next_or_cancel(&mut https_stream, &cancel_for_https_loop).await {
+                    NextOrCancel::Item(item) => item,
+                    NextOrCancel::Cancelled | NextOrCancel::Ended => break,
+                };
             done += 1;
             if trace.ok {
                 if let Some(key) = region_for_any_colo(&trace.colo) {
-                    let group = group_for_region(key).to_string();
+                    let group = effective_region_group(key, &regions).to_string();
                     if latency.ok {
                         let within_limit = request.latency_limit_ms <= 0.0
                             || latency.avg_ms <= request.latency_limit_ms;
@@ -558,7 +640,7 @@ impl MikasaEngine {
                             trace: trace.clone(),
                             latency: latency.clone(),
                             download: None,
-                            stability: 100.0,
+                            stability: (100.0 - latency.loss_pct).clamp(0.0, 100.0),
                             below_limit: !within_limit,
                             score: 0.0,
                         });
@@ -567,7 +649,7 @@ impl MikasaEngine {
                             &scan_id,
                             if within_limit { "success" } else { "info" },
                             &format!(
-                                "{}:{} → {} {} · TCP {:.1} ms · 抖动 {:.1} ms · 丢包 {:.0}%{}",
+                                "{}:{} → {} {} · 真连接 {:.1} ms · 抖动 {:.1} ms · 丢包 {:.0}%{}",
                                 candidate.ip,
                                 candidate.port,
                                 trace.colo,
@@ -623,6 +705,7 @@ impl MikasaEngine {
                 );
             }
             progress.tested = done as u64;
+            progress.total = total_https as u64;
             progress.passed = verified.len() as u64;
             if done % 20 == 0 || done == total_https {
                 progress.message = format!(
@@ -634,6 +717,28 @@ impl MikasaEngine {
                 emit_progress(&observer, &progress);
             }
         }
+        if control.is_cancelled() {
+            return finish_cancelled(
+                &self.state,
+                &observer,
+                &scan_id,
+                &progress,
+                done,
+                &started_at,
+                &regions,
+            );
+        }
+        if wait_while_paused_flag(&control.paused_flag(), &control.cancellation_flag()).await {
+            return finish_cancelled(
+                &self.state,
+                &observer,
+                &scan_id,
+                &progress,
+                done,
+                &started_at,
+                &regions,
+            );
+        }
         if verified.is_empty() {
             emit_log(
                 &observer,
@@ -644,10 +749,6 @@ impl MikasaEngine {
         }
 
         // Phase 3: download tests for per-region latency shortlist.
-        progress.phase = "download".to_string();
-        progress.tested = progress.total;
-        progress.message = format!("正在准备下载测速（{} 个已通过延迟）", verified.len());
-        emit_progress(&observer, &progress);
         let refs: Vec<DownloadCandidateRef> = verified
             .iter()
             .map(|item| DownloadCandidateRef {
@@ -658,11 +759,23 @@ impl MikasaEngine {
         let jobs = select_download_candidates(&refs, &regions, request.download_top_per_region);
         let total_downloads = jobs.len();
         if total_downloads == 0 {
+            if control.is_cancelled() {
+                return finish_cancelled(
+                    &self.state,
+                    &observer,
+                    &scan_id,
+                    &progress,
+                    done,
+                    &started_at,
+                    &regions,
+                );
+            }
             return Err(
-                "没有候选完成多轮延迟测试或对应地区未勾选，因此无下载测速对象。请勾选目标地区后重试。"
+                "没有候选完成多轮真连接延迟测试或对应地区未勾选，因此无下载测速对象。请勾选目标地区后重试。"
                     .to_string(),
             );
         }
+        progress.phase = "download".to_string();
         progress.total = total_downloads as u64;
         progress.tested = 0;
         progress.passed = 0;
@@ -693,11 +806,25 @@ impl MikasaEngine {
             ),
         );
         let download_snapshot = verified.clone();
-        let mut download_stream = stream::iter(jobs.into_iter().map(|index| {
+        let pause_for_download = control.paused_flag();
+        let cancel_for_download = control.cancellation_flag();
+        let mut download_stream = stream::iter(jobs.into_iter().map(move |index| {
             let item = download_snapshot[index].clone();
             let primary = download_url.clone();
             let backup = backup_url.clone();
+            let paused = pause_for_download.clone();
+            let cancellation = cancel_for_download.clone();
             async move {
+                if wait_while_paused_flag(&paused, &cancellation).await {
+                    return (
+                        index,
+                        DownloadProbe {
+                            error: "扫描已取消".to_string(),
+                            ..Default::default()
+                        },
+                        String::new(),
+                    );
+                }
                 let ip = match speedtest::parse_ip(&item.candidate.ip) {
                     Ok(ip) => ip,
                     Err(error) => {
@@ -719,7 +846,11 @@ impl MikasaEngine {
                     min_bytes,
                 )
                 .await;
-                if first.ok || backup.trim().is_empty() || backup == primary {
+                if first.ok
+                    || backup.trim().is_empty()
+                    || backup == primary
+                    || cancellation.load(Ordering::Relaxed)
+                {
                     (index, first, String::new())
                 } else {
                     let second = speedtest::download_probe(
@@ -737,10 +868,13 @@ impl MikasaEngine {
         .buffer_unordered(download_conc);
         done = 0;
         let mut passed = 0usize;
-        while let Some((index, probe, via)) = download_stream.next().await {
-            if wait_or_cancelled(&control).await {
-                return finish_cancelled(&self.state, &observer, &scan_id, &progress, done);
-            }
+        let cancel_for_download_loop = control.cancellation_flag();
+        loop {
+            let (index, probe, via) =
+                match next_or_cancel(&mut download_stream, &cancel_for_download_loop).await {
+                    NextOrCancel::Item(item) => item,
+                    NextOrCancel::Cancelled | NextOrCancel::Ended => break,
+                };
             done += 1;
             if probe.ok && probe.mb_s >= request.speed_limit_mb_s {
                 passed += 1;
@@ -789,29 +923,55 @@ impl MikasaEngine {
                 );
             }
             progress.tested = done as u64;
+            progress.total = total_downloads as u64;
             progress.passed = passed as u64;
             progress.message = format!("真实下载测速：{done}/{total_downloads}，通过 {passed}");
             if done % 2 == 0 || done == total_downloads {
                 emit_progress(&observer, &progress);
             }
         }
+        if control.is_cancelled() {
+            return finish_cancelled(
+                &self.state,
+                &observer,
+                &scan_id,
+                &progress,
+                done,
+                &started_at,
+                &regions,
+            );
+        }
+        if wait_while_paused_flag(&control.paused_flag(), &control.cancellation_flag()).await {
+            return finish_cancelled(
+                &self.state,
+                &observer,
+                &scan_id,
+                &progress,
+                done,
+                &started_at,
+                &regions,
+            );
+        }
 
-        // Phase 3.5: optional IP stability re-test. Only download-passing
-        // shortlist entries are probed; a failed sample never hides a usable IP.
+        // Phase 3.5: optional IP stability re-test. Only shortlisted entries
+        // whose download completed (including speed_below references) are probed.
         if request.stability_rounds > 0 {
-            progress.phase = "stability".to_string();
-            progress.message = "正在复测稳定性".to_string();
-            progress.tested = progress.total;
-            emit_progress(&observer, &progress);
             let mut by_region: std::collections::HashMap<String, Vec<usize>> =
                 std::collections::HashMap::new();
+            let mut stability_regions: Vec<String> = Vec::new();
             for (index, item) in verified.iter().enumerate() {
                 if item.download.as_ref().map(|probe| probe.ok).unwrap_or(false) {
+                    if !stability_regions
+                        .iter()
+                        .any(|key| key == &item.region)
+                    {
+                        stability_regions.push(item.region.clone());
+                    }
                     by_region.entry(item.region.clone()).or_default().push(index);
                 }
             }
             let mut stability_jobs: Vec<usize> = Vec::new();
-            for key in &regions {
+            for key in &stability_regions {
                 if let Some(indices) = by_region.get_mut(key) {
                     indices.sort_by(|left, right| {
                         let left_speed = verified[*left]
@@ -834,75 +994,98 @@ impl MikasaEngine {
             }
             let total_stability = stability_jobs.len();
             if total_stability > 0 {
-                let extra_rounds = request.stability_rounds.min(4) as usize;
-                let short_duration = (duration / 3).clamp(3, 6);
-                let short_min = (min_bytes / 2).max(256 * 1024);
-                let stability_conc = ((request.concurrency / 10) as usize).clamp(2, 6);
+                progress.phase = "stability".to_string();
+                progress.total = total_stability as u64;
+                progress.tested = 0;
+                progress.message = "正在复测 HTTPS 真连接稳定性".to_string();
+                emit_progress(&observer, &progress);
+                // 每个复测轮次执行 2 次真实 HTTPS 请求（参考 v2rayN RealPing
+                // 的双请求取样节奏），并直接以真实请求成功率计算稳定性。
+                let stability_attempts = request
+                    .stability_rounds
+                    .clamp(1, 5)
+                    .saturating_mul(2);
+                let stability_conc = ((request.concurrency / 10) as usize).clamp(1, 6);
                 let snapshot = verified.clone();
-                let primary = download_url.clone();
-                let mut stability_stream = stream::iter(stability_jobs.into_iter().map(|index| {
+                let cancel_for_stability = control.cancellation_flag();
+                let pause_for_stability = control.paused_flag();
+                let mut stability_stream = stream::iter(stability_jobs.into_iter().map(move |index| {
                     let item = snapshot[index].clone();
-                    let primary = primary.clone();
+                    let cancellation = cancel_for_stability.clone();
+                    let paused = pause_for_stability.clone();
                     async move {
+                        if wait_while_paused_flag(&paused, &cancellation).await {
+                            return (index, 0.0);
+                        }
                         let ip = match speedtest::parse_ip(&item.candidate.ip) {
                             Ok(ip) => ip,
                             Err(_) => return (index, 0.0),
                         };
-                        let mut success = 0usize;
-                        let mut attempts = 0usize;
-                        if extra_rounds == 0 {
-                            return (index, 100.0);
-                        }
-                        let latency =
-                            speedtest::tcp_latency_probe(ip, item.candidate.port, 2, tcp_timeout)
-                                .await;
-                        attempts += 1;
-                        if latency.ok {
-                            success += 1;
-                        }
-                        for _ in 0..extra_rounds {
-                            let probe = speedtest::download_probe(
+                        let probe = match tokio::select! {
+                            biased;
+                            _ = wait_cancelled_flag(cancellation) => None,
+                            result = speedtest::real_ping_probe(
                                 ip,
                                 item.candidate.port,
-                                &primary,
-                                short_duration,
-                                short_min,
-                            )
-                            .await;
-                            attempts += 1;
-                            if probe.ok {
-                                success += 1;
-                            }
-                        }
+                                stability_attempts,
+                                https_timeout,
+                            ) => Some(result),
+                        } {
+                            Some(result) => result,
+                            None => return (index, 0.0),
+                        };
                         (
                             index,
-                            if attempts == 0 {
-                                0.0
-                            } else {
-                                success as f64 / attempts as f64 * 100.0
-                            },
+                            probe.success as f64 / probe.attempts.max(1) as f64 * 100.0,
                         )
                     }
                 }))
                 .buffer_unordered(stability_conc);
                 let mut stability_done = 0usize;
-                while let Some((index, stability)) = stability_stream.next().await {
-                    if wait_or_cancelled(&control).await {
-                        return finish_cancelled(
-                            &self.state,
-                            &observer,
-                            &scan_id,
-                            &progress,
-                            stability_done,
-                        );
-                    }
+                let cancel_for_stability_loop = control.cancellation_flag();
+                loop {
+                    let (index, stability) = match next_or_cancel(
+                        &mut stability_stream,
+                        &cancel_for_stability_loop,
+                    )
+                    .await
+                    {
+                        NextOrCancel::Item(item) => item,
+                        NextOrCancel::Cancelled | NextOrCancel::Ended => break,
+                    };
                     stability_done += 1;
                     verified[index].stability = stability;
+                    progress.total = total_stability as u64;
+                    progress.tested = stability_done as u64;
                     progress.message =
-                        format!("稳定性复测：{stability_done}/{total_stability}");
+                        format!("真连接稳定性复测：{stability_done}/{total_stability}");
                     if stability_done % 3 == 0 || stability_done == total_stability {
                         emit_progress(&observer, &progress);
                     }
+                }
+                if control.is_cancelled() {
+                    return finish_cancelled(
+                        &self.state,
+                        &observer,
+                        &scan_id,
+                        &progress,
+                        stability_done,
+                        &started_at,
+                        &regions,
+                    );
+                }
+                if wait_while_paused_flag(&control.paused_flag(), &control.cancellation_flag())
+                    .await
+                {
+                    return finish_cancelled(
+                        &self.state,
+                        &observer,
+                        &scan_id,
+                        &progress,
+                        stability_done,
+                        &started_at,
+                        &regions,
+                    );
                 }
                 emit_log(
                     &observer,
@@ -914,6 +1097,28 @@ impl MikasaEngine {
         }
 
         // Phase 4: build final results.
+        if control.is_cancelled() {
+            return finish_cancelled(
+                &self.state,
+                &observer,
+                &scan_id,
+                &progress,
+                total_candidates,
+                &started_at,
+                &regions,
+            );
+        }
+        if wait_while_paused_flag(&control.paused_flag(), &control.cancellation_flag()).await {
+            return finish_cancelled(
+                &self.state,
+                &observer,
+                &scan_id,
+                &progress,
+                total_candidates,
+                &started_at,
+                &regions,
+            );
+        }
         progress.phase = "finalize".to_string();
         progress.message = "正在计算评分、排序并保存结果".to_string();
         emit_progress(&observer, &progress);
@@ -1024,6 +1229,17 @@ impl MikasaEngine {
         } else {
             final_results.iter().map(|row| row.speed_mb_s).sum::<f64>() / final_results.len() as f64
         };
+        if control.is_cancelled() {
+            return finish_cancelled(
+                &self.state,
+                &observer,
+                &scan_id,
+                &progress,
+                total_candidates,
+                &started_at,
+                &regions,
+            );
+        }
 
         {
             let mut state = self.state.lock().map_err(|error| error.to_string())?;
@@ -1062,6 +1278,7 @@ impl MikasaEngine {
 
         progress.status = "completed".to_string();
         progress.phase = "completed".to_string();
+        progress.total = total_candidates as u64;
         progress.tested = progress.total;
         progress.passed = passed_count as u64;
         progress.message = if passed_count > 0 {
@@ -1281,14 +1498,40 @@ fn selected_regions(request: &ScanRequest) -> Vec<String> {
     regions
 }
 
-async fn wait_or_cancelled(control: &ScanControl) -> bool {
-    while control.is_paused() {
-        if control.is_cancelled() {
+async fn wait_while_paused_flag(paused: &Arc<AtomicBool>, cancel: &Arc<AtomicBool>) -> bool {
+    while paused.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Relaxed) {
             return true;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    control.is_cancelled()
+    cancel.load(Ordering::Relaxed)
+}
+
+enum NextOrCancel<T> {
+    Item(T),
+    Ended,
+    Cancelled,
+}
+
+async fn next_or_cancel<S>(stream: &mut S, cancel: &Arc<AtomicBool>) -> NextOrCancel<S::Item>
+where
+    S: futures_util::Stream + Unpin,
+{
+    tokio::select! {
+        biased;
+        _ = wait_cancelled_flag(cancel.clone()) => NextOrCancel::Cancelled,
+        item = stream.next() => match item {
+            Some(item) => NextOrCancel::Item(item),
+            None => NextOrCancel::Ended,
+        },
+    }
+}
+
+async fn wait_cancelled_flag(cancel: Arc<AtomicBool>) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 fn finish_cancelled(
@@ -1297,20 +1540,22 @@ fn finish_cancelled(
     scan_id: &str,
     progress: &ProgressEventDto,
     tested: usize,
+    started_at: &str,
+    regions: &[String],
 ) -> Result<(), String> {
     if let Ok(mut state) = state.lock() {
         state.history.insert(
             0,
             HistoryDto {
                 scan_id: scan_id.to_string(),
-                started_at: now_text(),
+                started_at: started_at.to_string(),
                 finished_at: now_text(),
                 status: "cancelled".to_string(),
                 tested: tested as u32,
                 passed: 0,
                 avg_latency_ms: 0.0,
                 avg_speed_mb_s: 0.0,
-                regions: Vec::new(),
+                regions: regions.to_vec(),
             },
         );
         state.history.truncate(100);

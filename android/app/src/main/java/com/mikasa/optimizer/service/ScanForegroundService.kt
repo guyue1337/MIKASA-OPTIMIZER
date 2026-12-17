@@ -17,8 +17,12 @@ import com.mikasa.optimizer.MainActivity
 import com.mikasa.optimizer.R
 import com.mikasa.optimizer.core.EngineBridgeProvider
 import com.mikasa.optimizer.core.ScanPhase
+import com.mikasa.optimizer.core.ScanProgress
+import com.mikasa.optimizer.core.BridgeResult
+import com.mikasa.optimizer.core.displayMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -39,26 +43,49 @@ class ScanForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bridge by lazy { EngineBridgeProvider.get(applicationContext) }
+    private val stopLock = Any()
+    @Volatile
+    private var stopping = false
+    private var stopped = false
+    @Volatile
+    private var cancelRequested = false
+    @Volatile
+    private var latestProgress: ScanProgress? = null
+    @Volatile
+    private var finishJob: Job? = null
+    @Volatile
+    private var scanEpoch: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         serviceScope.launch {
             bridge.observeScanProgress().collect { progress ->
-                val percent = if (progress.total > 0) {
-                    (progress.completed * 100 / progress.total).coerceIn(0, 100)
+                latestProgress = progress
+                if (stopping) return@collect
+                if (isTerminal(progress)) {
+                    finishAfterTerminal(progress)
                 } else {
-                    0
-                }
-                updateNotification(
-                    text = progress.message.ifBlank { "正在准备测速任务" },
-                    percent = percent,
-                )
-                if (progress.phase == ScanPhase.COMPLETED && !progress.isRunning) {
-                    updateNotification("本轮优选已完成", 100)
-                    delay(4_000)
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    cancelPendingFinish()
+                    if (progress.phase == ScanPhase.IDLE && !progress.isRunning) {
+                        updateNotification(
+                            text = getString(R.string.scan_notification_waiting),
+                            percent = null,
+                            isPaused = false,
+                            isRunning = true,
+                        )
+                    } else {
+                        updateNotification(
+                            text = when {
+                                progress.isPaused -> progress.message.ifBlank { "扫描已暂停" }
+                                progress.message.isNotBlank() -> progress.message
+                                else -> "正在准备测速任务"
+                            },
+                            percent = percentFor(progress),
+                            isPaused = progress.isPaused,
+                            isRunning = progress.isRunning,
+                        )
+                    }
                 }
             }
         }
@@ -66,21 +93,51 @@ class ScanForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startAsForeground(getString(R.string.scan_notification_waiting))
+            ACTION_START -> {
+                prepareForNewScan()
+                startAsForeground()
+            }
             ACTION_PAUSE -> {
-                serviceScope.launch { bridge.pauseScan() }
-                updateNotification("已请求暂停")
+                serviceScope.launch {
+                    val result = bridge.pauseScan()
+                    if (result !is BridgeResult.Success) {
+                        handleControlFailure(result, "无法暂停扫描")
+                    }
+                }
             }
             ACTION_RESUME -> {
-                serviceScope.launch { bridge.resumeScan() }
-                updateNotification("已请求继续")
+                serviceScope.launch {
+                    val result = bridge.resumeScan()
+                    if (result !is BridgeResult.Success) {
+                        handleControlFailure(result, "无法继续扫描")
+                    }
+                }
             }
             ACTION_CANCEL -> {
-                serviceScope.launch { bridge.cancelScan() }
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                if (!cancelRequested) {
+                    cancelRequested = true
+                    val epoch = scanEpoch
+                    updateNotification(
+                        "正在取消扫描…",
+                        percent = percentFor(latestProgress),
+                        isPaused = false,
+                        isRunning = true,
+                    )
+                    serviceScope.launch {
+                        val result = bridge.cancelScan()
+                        if (result !is BridgeResult.Success) {
+                            stopNowSafely()
+                        } else {
+                            delay(8_000)
+                            stopNowSafely(expectedEpoch = epoch)
+                        }
+                    }
+                }
             }
-            else -> startAsForeground(getString(R.string.scan_notification_waiting))
+            else -> {
+                prepareForNewScan()
+                startAsForeground()
+            }
         }
         return START_NOT_STICKY
     }
@@ -92,8 +149,31 @@ class ScanForegroundService : Service() {
         super.onDestroy()
     }
 
-    private fun startAsForeground(text: String) {
-        val notification = buildNotification(text)
+    private fun startAsForeground() {
+        val progress = latestProgress
+        val notification = if (progress == null ||
+            (progress.phase == ScanPhase.IDLE && !progress.isRunning) ||
+            isTerminal(progress)
+        ) {
+            buildNotification(
+                text = getString(R.string.scan_notification_waiting),
+                percent = null,
+                isPaused = false,
+                isRunning = true,
+            )
+        } else {
+            buildNotification(
+                text = when {
+                    isTerminal(progress) -> terminalText(progress)
+                    progress.isPaused -> progress.message.ifBlank { "扫描已暂停" }
+                    progress.message.isNotBlank() -> progress.message
+                    else -> "正在准备测速任务"
+                },
+                percent = if (progress.phase == ScanPhase.COMPLETED) 100 else percentFor(progress),
+                isPaused = progress.isPaused && !isTerminal(progress),
+                isRunning = progress.isRunning && !isTerminal(progress),
+            )
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -105,22 +185,142 @@ class ScanForegroundService : Service() {
         }
     }
 
-    private fun updateNotification(text: String, percent: Int? = null) {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildNotification(text, percent))
+    private fun isTerminal(progress: ScanProgress): Boolean =
+        !progress.isRunning && progress.phase in setOf(
+            ScanPhase.COMPLETED,
+            ScanPhase.FAILED,
+            ScanPhase.CANCELLED,
+        )
+
+    private fun prepareForNewScan() {
+        synchronized(stopLock) {
+            scanEpoch += 1
+            stopping = false
+            stopped = false
+            cancelRequested = false
+        }
+        cancelPendingFinish()
     }
 
-    private fun buildNotification(text: String, percent: Int? = null): Notification {
+    private fun cancelPendingFinish() {
+        val pending = synchronized(stopLock) {
+            val old = finishJob
+            finishJob = null
+            old
+        }
+        pending?.cancel()
+    }
+
+    private fun finishAfterTerminal(progress: ScanProgress) {
+        if (stopped) return
+        val epoch = scanEpoch
+        cancelPendingFinish()
+        updateNotification(
+            text = terminalText(progress),
+            percent = if (progress.phase == ScanPhase.COMPLETED) 100 else percentFor(progress),
+            isPaused = false,
+            isRunning = false,
+        )
+        val delayMs = if (progress.phase == ScanPhase.COMPLETED) 4_000L else 1_200L
+        val job = serviceScope.launch {
+            delay(delayMs)
+            stopNowSafely(expectedEpoch = epoch)
+        }
+        synchronized(stopLock) {
+            if (scanEpoch == epoch && !stopped) {
+                finishJob = job
+            } else {
+                job.cancel()
+            }
+        }
+    }
+
+    private fun stopNowSafely(expectedEpoch: Long? = null) {
+        val alreadyStopped = synchronized(stopLock) {
+            if (expectedEpoch != null && scanEpoch != expectedEpoch) {
+                return@synchronized true
+            }
+            stopping = true
+            val wasStopped = stopped
+            stopped = true
+            wasStopped
+        }
+        if (alreadyStopped) return
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf() }
+    }
+
+    private suspend fun handleControlFailure(
+        result: BridgeResult<Unit>,
+        fallback: String,
+    ) {
+        val progress = latestProgress
+        if (progress != null && isTerminal(progress)) {
+            stopNowSafely()
+            return
+        }
+        if (result is BridgeResult.Failure && result.code == "SCAN_NOT_RUNNING") {
+            stopNowSafely()
+            return
+        }
+        if (stopping || stopped) return
+        updateNotification(
+            text = result.displayMessage() ?: fallback,
+            percent = percentFor(progress),
+            isPaused = progress?.isPaused == true,
+            isRunning = true,
+        )
+    }
+
+    private fun percentFor(progress: ScanProgress?): Int? {
+        if (progress == null) return null
+        return when {
+            progress.phase == ScanPhase.COMPLETED -> 100
+            progress.total > 0 ->
+                (progress.completed * 100 / progress.total).coerceIn(0, 100)
+            else -> null
+        }
+    }
+
+    private fun terminalText(progress: ScanProgress): String = when (progress.phase) {
+        ScanPhase.COMPLETED -> "本轮优选已完成"
+        ScanPhase.FAILED -> progress.message.ifBlank { "扫描失败" }
+        ScanPhase.CANCELLED -> progress.message.ifBlank { "扫描已取消" }
+        else -> progress.message.ifBlank { "任务已结束" }
+    }
+
+    private fun updateNotification(
+        text: String,
+        percent: Int? = null,
+        isPaused: Boolean = false,
+        isRunning: Boolean = true,
+    ) {
+        if (stopped) return
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(
+            NOTIFICATION_ID,
+            buildNotification(text, percent, isPaused, isRunning),
+        )
+    }
+
+    private fun buildNotification(
+        text: String,
+        percent: Int? = null,
+        isPaused: Boolean = false,
+        isRunning: Boolean = true,
+    ): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val pauseIntent = PendingIntent.getService(
+        val toggleAction = if (isPaused) ACTION_RESUME else ACTION_PAUSE
+        val toggleLabel = if (isPaused) "继续" else "暂停"
+        val toggleIntent = PendingIntent.getService(
             this,
             1,
-            Intent(this, ScanForegroundService::class.java).setAction(ACTION_PAUSE),
+            Intent(this, ScanForegroundService::class.java).setAction(toggleAction),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val cancelIntent = PendingIntent.getService(
@@ -130,8 +330,13 @@ class ScanForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val title = "三笠优选 · " + when {
+            !isRunning -> "任务已结束"
+            isPaused -> "已暂停"
+            else -> "正在优选"
+        }
         val views = RemoteViews(packageName, R.layout.notification_scan).apply {
-            setTextViewText(R.id.notification_title, "三笠优选 · 正在优选")
+            setTextViewText(R.id.notification_title, title)
             setTextViewText(R.id.notification_text, text)
             setTextViewText(
                 R.id.notification_percent,
@@ -140,7 +345,7 @@ class ScanForegroundService : Service() {
             setProgressBar(R.id.notification_progress, 100, percent ?: 0, percent == null)
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.scan_notification_title))
             .setContentText(text)
@@ -153,11 +358,13 @@ class ScanForegroundService : Service() {
             .setCustomBigContentView(views)
             .setProgress(100, percent ?: 0, percent == null)
             .setContentIntent(openIntent)
-            .setOngoing(true)
+            .setOngoing(isRunning)
             .setOnlyAlertOnce(true)
-            .addAction(0, "暂停", pauseIntent)
-            .addAction(0, "取消", cancelIntent)
-            .build()
+        if (isRunning) {
+            builder.addAction(0, toggleLabel, toggleIntent)
+            builder.addAction(0, "取消", cancelIntent)
+        }
+        return builder.build()
     }
 
     private fun createNotificationChannel() {

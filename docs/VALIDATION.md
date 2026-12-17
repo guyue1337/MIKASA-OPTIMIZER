@@ -1,7 +1,50 @@
-# 三笠优选 1.0.4 本地验收记录（含 1.0.0 / 1.0.2 / 1.0.3 历史）
+# 三笠优选验证与本地验收记录
+
+## 当前版本：v1.1.3（2026-12-18）
+
+当前版本固定使用深色主题，Windows 与 Android 同步更新，新增/完善自动更新并优化扫描任务页与测速流程。
+
+发布前验证范围：
+
+- `npm run build`
+- `mikasa-core`、`mikasa-ffi`、`src-tauri` 三组 Rust 单元测试
+- Android `testDebugUnitTest`、Debug/Release APK 构建、`.so` 重建、`zipalign` 与 `apksigner` 验证
+- Windows NSIS 打包、Setup / Portable ZIP / Android APK 三个资产与 `SHA256SUMS.txt`
+- `scripts/verify-all.ps1`（版本、前端、三组测试、Tauri 命令契约、禁止提交路径、Android Debug）
+- 最终 v1.1.3 构建的 1440×900 九页截图与 1280×800 窗口检查
+
+### 发布前实际验证结果（2026-12-18）
+
+| 项目 | 结果 |
+|---|---|
+| 版本一致性 | Windows、Rust、npm 均为 `1.1.3`；Android `versionCode = 5`、`versionName = 1.1.3` |
+| 前端构建 | `npm run build` 通过，5437 modules；仅保留既有大 chunk 提示 |
+| Rust 测试 | `src-tauri` 48 + `mikasa-core` 41 + `mikasa-ffi` 4，共 93 passed / 0 failed |
+| Tauri 契约与路径安全 | 62 commands / 5 events；318 个跟踪路径，无 forbidden/private/generated 项 |
+| Android JVM 测试 | 31 passed / 0 failed / 0 skipped |
+| Android 构建与签名 | Debug 与 Release 构建通过；arm64-v8a / x86_64 `.so` 与仓库源文件 SHA-256 一致；`zipalign -c 4` 通过；APK Signature Scheme v2 / v3 验证通过 |
+| 签名证书 SHA-256 | `2a609b1d5a275f274fab72419b1f29bc33c44c77eed0fb833dfabcedc0eb7a15` |
+| Windows 安装验收 | 最终 NSIS 安装包静默安装成功，安装文件版本与产品版本均为 `1.1.3` |
+| UI 实测 | 最终安装版 1440×900 采集九页截图；1280×800 复核总览与扫描任务页，无遮挡和整页横向溢出 |
+
+最终发布资产：
+
+| 资产 | 大小（bytes） | SHA-256 |
+|---|---:|---|
+| `MIKASA_OPTIMIZER_1.1.3_x64_setup.exe` | 5505842 | `2e328b5a8d57cfd9fa9b0c3fb750baab87b55c5e6672a62db297a256efffcaf3` |
+| `MIKASA_OPTIMIZER_1.1.3_x64_portable.zip` | 6298852 | `f4213571792870aa63fc78aad962489902973c9fa253a42cbb6bd16805370fd1` |
+| `MIKASA_OPTIMIZER_1.1.3_android.apk` | 27977566 | `a290791b6556e8ab2ccd4c5a7a835cafbf600cf09931480b99f7fb8eba019f3a` |
+
+下文为 v1.0.0–v1.0.4 的历史验收记录，仅作历史参考，不代表当前实现。
+
+---
+
+## 历史验收：1.0.4 本地验收记录（含 1.0.0 / 1.0.2 / 1.0.3）
 
 验收时间：2026-11-23（Asia/Shanghai）；最近复测：2026-11-25（Asia/Shanghai）
 验收环境：Windows 10 x64 / 河南联通 / release 构建
+
+> 口径差异提示（v1.1.3）：延迟测速已改为真实 HTTPS 应用层真连接（参考 v2rayN RealPing，固定候选 IP 与正确 SNI，同一节点复用连接并读取完整响应），每个节点使用统一总超时预算（首轮 colo 样本也计入）；稳定性复测按真实 HTTPS 成功率计算，未复测节点沿用延迟阶段成功率。下文 1.0.3 / 1.0.4 的 TCP 握手与浅色主题记录仅作为历史验收，不代表当前实现。
 
 ## 0. 1.0.4 发布验收（2026-11-25）
 

@@ -4,6 +4,7 @@ import android.content.Context
 import com.mikasa.optimizer.core.generated.CoreInfo
 import com.mikasa.optimizer.core.generated.ExportFileDto
 import com.mikasa.optimizer.core.generated.ExportOptionsDto
+import com.mikasa.optimizer.core.generated.FfiException
 import com.mikasa.optimizer.core.generated.FfiScanObserver
 import com.mikasa.optimizer.core.generated.FinishedEventDto
 import com.mikasa.optimizer.core.generated.LogEventDto
@@ -17,11 +18,13 @@ import com.mikasa.optimizer.core.generated.regionForColoCode
 import com.mikasa.optimizer.core.generated.scoreNode
 import com.mikasa.optimizer.security.AndroidKeystoreCredentialStore
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -57,12 +60,26 @@ class MikasaFfiEngineBridge private constructor(
 
     private val progressFlow = MutableStateFlow(ScanProgress())
     private val logFlow = MutableSharedFlow<ScanLogEntry>(extraBufferCapacity = 256)
+    private val scanLock = Any()
+    private val scanGeneration = AtomicLong(0L)
 
     @Volatile
     private var session: ScanSession? = null
 
     @Volatile
     private var lastScanRunning: Boolean = false
+
+    @Volatile
+    private var activeScanId: String? = null
+
+    @Volatile
+    private var terminalScanId: String? = null
+
+    @Volatile
+    private var pausedRequested: Boolean = false
+
+    @Volatile
+    private var cancelRequested: Boolean = false
 
     fun score(speedMbS: Double, latencyMs: Double, lossPct: Double): Double =
         scoreNode(speedMbS, latencyMs, lossPct, defaults.speedLimitMbS)
@@ -193,100 +210,338 @@ class MikasaFfiEngineBridge private constructor(
 
     override suspend fun startScan(request: ScanRequest): BridgeResult<Unit> =
         withContext(Dispatchers.IO) {
-            if (lastScanRunning) {
+            val claimed = synchronized(scanLock) {
+                if (lastScanRunning) {
+                    false
+                } else {
+                    lastScanRunning = true
+                    true
+                }
+            }
+            if (!claimed) {
                 return@withContext BridgeResult.Failure(
                     code = "SCAN_BUSY",
                     message = "已有扫描任务正在运行",
                 )
             }
-            val settings = currentSettings()
-            val observer = object : FfiScanObserver {
-                override fun onProgress(progress: ProgressEventDto) {
-                    progressFlow.value = progress.toUi()
-                    lastScanRunning = progress.status == "running"
-                }
-
-                override fun onLog(event: LogEventDto) {
-                    logFlow.tryEmit(
-                        ScanLogEntry(
-                            timestampEpochMs = event.time.toLongOrNull() ?: System.currentTimeMillis(),
-                            level = event.level,
-                            message = event.message,
-                        ),
-                    )
-                }
-
-                override fun onFinished(outcome: FinishedEventDto) {
-                    lastScanRunning = false
-                    val current = progressFlow.value
-                    progressFlow.value = current.copy(
-                        isRunning = false,
-                        phase = if (outcome.status == "completed") {
-                            ScanPhase.COMPLETED
-                        } else {
-                            ScanPhase.IDLE
-                        },
-                        message = outcome.message,
-                        passed = outcome.count.toInt(),
-                    )
-                }
+            val generation = scanGeneration.incrementAndGet()
+            val previousProgress = progressFlow.value
+            val previousSession = synchronized(scanLock) {
+                val old = session
+                session = null
+                activeScanId = null
+                terminalScanId = null
+                pausedRequested = false
+                cancelRequested = false
+                old
             }
-            val config = ScanConfigDto(
-                regions = if (request.regions.isEmpty()) info.regionOrder else request.regions,
-                perRegionTop = request.perRegionTop.toUInt(),
-                downloadTopPerRegion = settings.downloadTopPerRegion.toUInt(),
-                port = request.port.toUShort(),
-                concurrency = request.concurrency.toUInt(),
-                latencyLimitMs = request.latencyLimitMs.toDouble(),
-                speedLimitMbS = request.minDownloadMbps,
-                downloadSeconds = request.downloadSeconds.toULong(),
-                minDownloadBytes = MIN_DOWNLOAD_BYTES.toULong(),
-                latencyRounds = LATENCY_ROUNDS.toUInt(),
-                stabilityRounds = settings.stabilityRounds.coerceIn(0, 5).toUInt(),
-                downloadThreads = request.downloadConcurrency.toUInt(),
-                smartSupplement = true,
-                maxCandidates = settings.scanBudget.toUInt(),
-                sourceFilter = emptyList(),
-                downloadUrl = settings.downloadUrl.ifBlank { null },
-            )
             runCatching {
-                session?.cancel()
-                session = engine.startScan(config, observer)
-                lastScanRunning = true
+                previousSession?.cancel()
+                val settings = currentSettings()
+                val observer = object : FfiScanObserver {
+                    override fun onProgress(progress: ProgressEventDto) {
+                        if (generation != scanGeneration.get()) return
+                        val normalized = progress.status.lowercase(Locale.US)
+                        synchronized(scanLock) {
+                            if (generation != scanGeneration.get()) return
+                            val currentActive = activeScanId
+                            if (terminalScanId == progress.scanId ||
+                                (currentActive != null && progress.scanId != currentActive)
+                            ) {
+                                return
+                            }
+                            val currentProgress = progressFlow.value
+                            if (normalized in ACTIVE_SCAN_STATUSES &&
+                                !currentProgress.isRunning &&
+                                isTerminalPhase(currentProgress.phase)
+                            ) {
+                                return
+                            }
+                            if (normalized !in ACTIVE_SCAN_STATUSES) {
+                                lastScanRunning = false
+                            }
+                            val mapped = progress.toUi(
+                                pausedRequested && normalized == STATUS_RUNNING,
+                            )
+                            progressFlow.value = if (cancelRequested && normalized in ACTIVE_SCAN_STATUSES) {
+                                mapped.copy(
+                                    isRunning = true,
+                                    isPaused = false,
+                                    message = "正在取消扫描…",
+                                )
+                            } else {
+                                mapped
+                            }
+                        }
+                    }
+
+                    override fun onLog(event: LogEventDto) {
+                        if (generation != scanGeneration.get()) return
+                        val currentActive = activeScanId
+                        if (terminalScanId == event.scanId ||
+                            (currentActive != null && event.scanId != currentActive)
+                        ) {
+                            return
+                        }
+                        logFlow.tryEmit(
+                            ScanLogEntry(
+                                timestampEpochMs = event.time.toLongOrNull() ?: System.currentTimeMillis(),
+                                level = event.level,
+                                message = event.message,
+                            ),
+                        )
+                    }
+
+                    override fun onFinished(outcome: FinishedEventDto) {
+                        if (generation != scanGeneration.get()) return
+                        val finalPhase = phaseForFinalStatus(outcome.status)
+                        synchronized(scanLock) {
+                            if (generation != scanGeneration.get()) return
+                            val currentActive = activeScanId
+                            if (terminalScanId == outcome.scanId ||
+                                (currentActive != null && outcome.scanId != currentActive)
+                            ) {
+                                return
+                            }
+                            terminalScanId = outcome.scanId
+                            lastScanRunning = false
+                            pausedRequested = false
+                            cancelRequested = false
+                            session = null
+                            activeScanId = null
+                            progressFlow.update { current ->
+                                val completed = when (finalPhase) {
+                                    ScanPhase.COMPLETED -> maxOf(current.completed, current.total)
+                                    else -> current.completed
+                                }
+                                current.copy(
+                                    isRunning = false,
+                                    isPaused = false,
+                                    phase = finalPhase,
+                                    completed = completed,
+                                    message = outcome.message.ifBlank { current.message },
+                                    passed = if (finalPhase == ScanPhase.COMPLETED) {
+                                        outcome.count.toInt()
+                                    } else {
+                                        current.passed
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                val config = ScanConfigDto(
+                    regions = if (request.regions.isEmpty()) info.regionOrder else request.regions,
+                    perRegionTop = request.perRegionTop.toUInt(),
+                    downloadTopPerRegion = settings.downloadTopPerRegion.toUInt(),
+                    port = request.port.toUShort(),
+                    concurrency = request.concurrency.toUInt(),
+                    latencyLimitMs = request.latencyLimitMs.toDouble(),
+                    speedLimitMbS = request.minDownloadMbps,
+                    downloadSeconds = request.downloadSeconds.toULong(),
+                    minDownloadBytes = MIN_DOWNLOAD_BYTES.toULong(),
+                    latencyRounds = settings.latencyRounds.coerceIn(1, 10).toUInt(),
+                    stabilityRounds = settings.stabilityRounds.coerceIn(0, 5).toUInt(),
+                    downloadThreads = request.downloadConcurrency.toUInt(),
+                    smartSupplement = request.smartSupplement,
+                    maxCandidates = settings.scanBudget.toUInt(),
+                    sourceFilter = emptyList(),
+                    downloadUrl = settings.downloadUrl.ifBlank { null },
+                )
                 progressFlow.value = ScanProgress(
                     phase = ScanPhase.TCP_PROBE,
                     message = "扫描任务已启动",
                     isRunning = true,
                 )
+                val startedSession = engine.startScan(config, observer)
+                val scanId = startedSession.scanId()
+                synchronized(scanLock) {
+                    if (generation == scanGeneration.get()) {
+                        activeScanId = scanId
+                        if (terminalScanId == scanId) {
+                            session = null
+                            lastScanRunning = false
+                        } else {
+                            session = startedSession
+                            lastScanRunning = true
+                        }
+                    } else {
+                        runCatching { startedSession.cancel() }
+                    }
+                }
             }.fold(
                 onSuccess = { BridgeResult.Success(Unit) },
                 onFailure = { error ->
+                    scanGeneration.incrementAndGet()
+                    synchronized(scanLock) {
+                        lastScanRunning = false
+                        pausedRequested = false
+                        cancelRequested = false
+                        session = null
+                        activeScanId = null
+                        terminalScanId = null
+                    }
+                    progressFlow.value = previousProgress.copy(
+                        isRunning = false,
+                        isPaused = false,
+                    )
                     BridgeResult.Failure(
                         code = "SCAN_START_FAILED",
-                        message = error.message ?: "扫描启动失败",
+                        message = coreErrorMessage(error, "扫描启动失败"),
                     )
                 },
             )
         }
 
     override suspend fun pauseScan(): BridgeResult<Unit> = withContext(Dispatchers.IO) {
-        runCatching { session?.pause() }.fold(
-            onSuccess = { BridgeResult.Success(Unit) },
-            onFailure = { BridgeResult.Failure("SCAN_PAUSE_FAILED", it.message ?: "暂停失败") },
+        val current: ScanSession
+        val alreadyPaused: Boolean
+        synchronized(scanLock) {
+            current = session ?: return@withContext BridgeResult.Failure(
+                code = "SCAN_NOT_RUNNING",
+                message = "当前没有正在运行的扫描任务",
+            )
+            if (!lastScanRunning || terminalScanId != null) {
+                return@withContext BridgeResult.Failure(
+                    code = "SCAN_NOT_RUNNING",
+                    message = "当前没有正在运行的扫描任务",
+                )
+            }
+            alreadyPaused = pausedRequested
+        }
+        if (alreadyPaused) {
+            progressFlow.update { progress ->
+                if (progress.isRunning && !progress.isPaused) {
+                    progress.copy(isPaused = true)
+                } else {
+                    progress
+                }
+            }
+            return@withContext BridgeResult.Success(Unit)
+        }
+        runCatching {
+            current.pause()
+        }.fold(
+            onSuccess = {
+                synchronized(scanLock) {
+                    pausedRequested = true
+                }
+                progressFlow.update { progress ->
+                    if (progress.isRunning && !isTerminalPhase(progress.phase)) {
+                        progress.copy(
+                            isRunning = true,
+                            isPaused = true,
+                            message = "扫描已暂停，点击「继续」恢复",
+                        )
+                    } else {
+                        progress
+                    }
+                }
+                BridgeResult.Success(Unit)
+            },
+            onFailure = {
+                BridgeResult.Failure(
+                    "SCAN_PAUSE_FAILED",
+                    coreErrorMessage(it, "暂停失败"),
+                )
+            },
         )
     }
 
     override suspend fun resumeScan(): BridgeResult<Unit> = withContext(Dispatchers.IO) {
-        runCatching { session?.resume() }.fold(
-            onSuccess = { BridgeResult.Success(Unit) },
-            onFailure = { BridgeResult.Failure("SCAN_RESUME_FAILED", it.message ?: "继续失败") },
+        val current: ScanSession
+        val wasPaused: Boolean
+        synchronized(scanLock) {
+            current = session ?: return@withContext BridgeResult.Failure(
+                code = "SCAN_NOT_RUNNING",
+                message = "当前没有可继续的扫描任务",
+            )
+            if (!lastScanRunning || terminalScanId != null) {
+                return@withContext BridgeResult.Failure(
+                    code = "SCAN_NOT_RUNNING",
+                    message = "当前没有可继续的扫描任务",
+                )
+            }
+            wasPaused = pausedRequested
+        }
+        if (!wasPaused) {
+            return@withContext BridgeResult.Success(Unit)
+        }
+        runCatching {
+            current.resume()
+        }.fold(
+            onSuccess = {
+                synchronized(scanLock) {
+                    pausedRequested = false
+                }
+                progressFlow.update { progress ->
+                    if (progress.isRunning && !isTerminalPhase(progress.phase)) {
+                        progress.copy(
+                            isPaused = false,
+                            isRunning = true,
+                            message = "扫描已继续",
+                        )
+                    } else {
+                        progress
+                    }
+                }
+                BridgeResult.Success(Unit)
+            },
+            onFailure = {
+                BridgeResult.Failure(
+                    "SCAN_RESUME_FAILED",
+                    coreErrorMessage(it, "继续失败"),
+                )
+            },
         )
     }
 
     override suspend fun cancelScan(): BridgeResult<Unit> = withContext(Dispatchers.IO) {
-        runCatching { session?.cancel() }.fold(
-            onSuccess = { BridgeResult.Success(Unit) },
-            onFailure = { BridgeResult.Failure("SCAN_CANCEL_FAILED", it.message ?: "取消失败") },
+        val current: ScanSession
+        val alreadyCancelling: Boolean
+        synchronized(scanLock) {
+            current = session ?: return@withContext BridgeResult.Failure(
+                code = "SCAN_NOT_RUNNING",
+                message = "当前没有正在运行的扫描任务",
+            )
+            if (!lastScanRunning || terminalScanId != null) {
+                return@withContext BridgeResult.Failure(
+                    code = "SCAN_NOT_RUNNING",
+                    message = "当前没有正在运行的扫描任务",
+                )
+            }
+            alreadyCancelling = cancelRequested
+        }
+        if (alreadyCancelling) {
+            return@withContext BridgeResult.Success(Unit)
+        }
+        runCatching {
+            current.cancel()
+        }.fold(
+            onSuccess = {
+                synchronized(scanLock) {
+                    pausedRequested = false
+                    cancelRequested = true
+                }
+                progressFlow.update { progress ->
+                    if (progress.isRunning && !isTerminalPhase(progress.phase)) {
+                        progress.copy(
+                            isRunning = true,
+                            isPaused = false,
+                            message = "正在取消扫描…",
+                        )
+                    } else {
+                        progress
+                    }
+                }
+                BridgeResult.Success(Unit)
+            },
+            onFailure = {
+                BridgeResult.Failure(
+                    "SCAN_CANCEL_FAILED",
+                    coreErrorMessage(it, "取消失败"),
+                )
+            },
         )
     }
 
@@ -331,21 +586,29 @@ class MikasaFfiEngineBridge private constructor(
         }
 
     override suspend fun loadSettings(): BridgeResult<AppSettings> = withContext(Dispatchers.IO) {
-        val fofaKey = credentials.get("fofa_key").orEmpty()
-        val censysToken = credentials.get("censys_token").orEmpty()
+        val fofaKey = runCatching { credentials.get("fofa_key") }.getOrNull().orEmpty()
+        val censysToken = runCatching { credentials.get("censys_token") }.getOrNull().orEmpty()
         guarded {
             val json = JSONObject(engine.getSettingsJson())
+            val androidPrefs = androidSettingsPrefs()
             AppSettings(
                 networkProfile = preferences.getString("network_profile", "自动") ?: "自动",
-                ipv4Enabled = json.optBoolean("ipv4Enabled", true),
-                ipv6Enabled = json.optBoolean("ipv6Enabled", true),
+                ipv4Enabled = androidPrefs.optBoolean(
+                    "ipv4Enabled",
+                    json.optBoolean("ipv4Enabled", true),
+                ),
+                ipv6Enabled = androidPrefs.optBoolean(
+                    "ipv6Enabled",
+                    json.optBoolean("ipv6Enabled", true),
+                ),
                 proxyMode = preferences.getString("proxy_mode", "自动检测") ?: "自动检测",
                 defaultPort = json.optInt("defaultPort", 443),
                 concurrency = json.optInt("concurrency", 64),
-                perRegionTop = json.optInt("perRegionTop", 30),
+                perRegionTop = json.optInt("perRegionTop", 20),
                 downloadTopPerRegion = json.optInt("downloadTopPerRegion", 30),
                 latencyLimitMs = json.optInt("latencyLimitMs", 1500),
                 downloadSeconds = json.optInt("downloadSeconds", 10),
+                latencyRounds = json.optInt("latencyRounds", 4).coerceIn(1, 10),
                 stabilityRounds = json.optInt("stabilityRounds", 1),
                 downloadConcurrency = json.optInt("downloadThreads", 4),
                 scanBudget = json.optInt("maxCandidates", 1024),
@@ -353,16 +616,16 @@ class MikasaFfiEngineBridge private constructor(
                     "downloadUrl",
                     "https://speed.cloudflare.com/__down?bytes=99999999",
                 ),
-                officialPerCidr = json.optInt("officialPerCidr", 3),
-                githubUrls = json.optString("githubUrls", ""),
-                cmUrl = json.optString("cmUrl", ""),
-                customUrl = json.optString("customUrl", ""),
-                customText = json.optString("customText", ""),
+                officialPerCidr = androidPrefs.optInt("officialPerCidr", 3),
+                githubUrls = androidPrefs.optString("githubUrls", ""),
+                cmUrl = androidPrefs.optString("cmUrl", ""),
+                customUrl = androidPrefs.optString("customUrl", ""),
+                customText = androidPrefs.optString("customText", ""),
                 fofaEmail = json.optString("fofaEmail", ""),
                 fofaKey = fofaKey,
-                fofaMax = json.optInt("fofaMax", 500),
+                fofaMax = androidPrefs.optInt("fofaMax", 500),
                 censysToken = censysToken,
-                censysMax = json.optInt("censysMax", 100),
+                censysMax = androidPrefs.optInt("censysMax", 100),
                 theme = preferences.getString("theme", "dark") ?: "dark",
             )
         }
@@ -370,15 +633,11 @@ class MikasaFfiEngineBridge private constructor(
 
     override suspend fun saveSettings(settings: AppSettings): BridgeResult<AppSettings> =
         withContext(Dispatchers.IO) {
-            if (settings.fofaKey.isBlank()) {
-                credentials.remove("fofa_key")
-            } else {
-                credentials.put("fofa_key", settings.fofaKey)
-            }
-            if (settings.censysToken.isBlank()) {
-                credentials.remove("censys_token")
-            } else {
-                credentials.put("censys_token", settings.censysToken)
+            validateEditableSettings(settings)?.let { detail ->
+                return@withContext BridgeResult.Failure(
+                    code = "SETTINGS_INVALID",
+                    message = detail,
+                )
             }
             guarded {
                 val json = JSONObject(engine.getSettingsJson())
@@ -388,27 +647,59 @@ class MikasaFfiEngineBridge private constructor(
                 json.put("downloadTopPerRegion", settings.downloadTopPerRegion)
                 json.put("latencyLimitMs", settings.latencyLimitMs)
                 json.put("downloadSeconds", settings.downloadSeconds)
-                json.put("stabilityRounds", settings.stabilityRounds.coerceIn(0, 5))
+                json.put("latencyRounds", settings.latencyRounds)
+                json.put("stabilityRounds", settings.stabilityRounds)
                 json.put("downloadThreads", settings.downloadConcurrency)
                 json.put("maxCandidates", settings.scanBudget)
                 json.put("downloadUrl", settings.downloadUrl)
-                json.put("officialPerCidr", settings.officialPerCidr)
-                json.put("githubUrls", settings.githubUrls)
-                json.put("cmUrl", settings.cmUrl)
-                json.put("customUrl", settings.customUrl)
-                json.put("customText", settings.customText)
                 json.put("fofaEmail", settings.fofaEmail)
-                json.put("fofaMax", settings.fofaMax)
-                json.put("censysMax", settings.censysMax)
-                json.put("ipv4Enabled", settings.ipv4Enabled)
-                json.put("ipv6Enabled", settings.ipv6Enabled)
-                engine.setSettingsJson(json.toString())
+                val savedJson = JSONObject(engine.setSettingsJson(json.toString()))
+                if (settings.fofaKey.isBlank()) {
+                    credentials.remove("fofa_key")
+                } else {
+                    credentials.put("fofa_key", settings.fofaKey)
+                }
+                if (settings.censysToken.isBlank()) {
+                    credentials.remove("censys_token")
+                } else {
+                    credentials.put("censys_token", settings.censysToken)
+                }
+                val androidPrefs = JSONObject()
+                androidPrefs.put("ipv4Enabled", settings.ipv4Enabled)
+                androidPrefs.put("ipv6Enabled", settings.ipv6Enabled)
+                androidPrefs.put("officialPerCidr", settings.officialPerCidr)
+                androidPrefs.put("githubUrls", settings.githubUrls)
+                androidPrefs.put("cmUrl", settings.cmUrl)
+                androidPrefs.put("customUrl", settings.customUrl)
+                androidPrefs.put("customText", settings.customText)
+                androidPrefs.put("fofaMax", settings.fofaMax)
+                androidPrefs.put("censysMax", settings.censysMax)
                 preferences.edit()
                     .putString("network_profile", settings.networkProfile)
                     .putString("proxy_mode", settings.proxyMode)
                     .putString("theme", settings.theme)
+                    .putString(KEY_ANDROID_SETTINGS, androidPrefs.toString())
                     .apply()
-                settings
+                settings.copy(
+                    defaultPort = savedJson.optInt("defaultPort", settings.defaultPort),
+                    concurrency = savedJson.optInt("concurrency", settings.concurrency),
+                    perRegionTop = savedJson.optInt("perRegionTop", settings.perRegionTop),
+                    downloadTopPerRegion = savedJson.optInt(
+                        "downloadTopPerRegion",
+                        settings.downloadTopPerRegion,
+                    ),
+                    latencyLimitMs = savedJson.optInt("latencyLimitMs", settings.latencyLimitMs),
+                    downloadSeconds = savedJson.optInt("downloadSeconds", settings.downloadSeconds),
+                    latencyRounds = savedJson.optInt("latencyRounds", settings.latencyRounds),
+                    stabilityRounds = savedJson.optInt("stabilityRounds", settings.stabilityRounds),
+                    downloadConcurrency = savedJson.optInt(
+                        "downloadThreads",
+                        settings.downloadConcurrency,
+                    ),
+                    scanBudget = savedJson.optInt("maxCandidates", settings.scanBudget),
+                    downloadUrl = savedJson.optString("downloadUrl", settings.downloadUrl),
+                    fofaEmail = savedJson.optString("fofaEmail", settings.fofaEmail),
+                )
             }
         }
 
@@ -501,6 +792,11 @@ class MikasaFfiEngineBridge private constructor(
     private suspend fun currentSettings(): AppSettings =
         (loadSettings() as? BridgeResult.Success)?.value ?: AppSettings()
 
+    private fun androidSettingsPrefs(): JSONObject =
+        runCatching {
+            JSONObject(preferences.getString(KEY_ANDROID_SETTINGS, "{}") ?: "{}")
+        }.getOrDefault(JSONObject())
+
     private fun sourceCatalog(): List<SourceStatus> {
         val counts = runCatching {
             val json = JSONObject(engine.sourceCountsJson())
@@ -520,7 +816,7 @@ class MikasaFfiEngineBridge private constructor(
         )
         return rows.map { (id, name, kind) ->
             val updated = preferences.getLong("source_updated_$id", 0L).takeIf { it > 0L }
-            val configured = id in setOf("official", "cm", "github")
+            val configured = id in BUILT_IN_SOURCE_IDS
             SourceStatus(
                 id = id,
                 name = name,
@@ -529,7 +825,7 @@ class MikasaFfiEngineBridge private constructor(
                 lastUpdatedEpochMs = updated,
                 candidateCount = counts[id],
                 status = when {
-                    !configured -> "尚未配置"
+                    !configured -> "Android 端暂未接入"
                     updated != null -> "已同步"
                     else -> "待刷新"
                 },
@@ -537,24 +833,55 @@ class MikasaFfiEngineBridge private constructor(
         }
     }
 
-    private fun ProgressEventDto.toUi(): ScanProgress = ScanProgress(
-        phase = when (phase.lowercase(Locale.US)) {
+    private fun ProgressEventDto.toUi(paused: Boolean = false): ScanProgress {
+        val normalizedStatus = status.lowercase(Locale.US)
+        val mappedPhase = phaseForFinalStatus(normalizedStatus).takeIf {
+            it != ScanPhase.IDLE
+        } ?: when (phase.lowercase(Locale.US)) {
             "tcp" -> ScanPhase.TCP_PROBE
             "https" -> ScanPhase.HTTPS_PROBE
             "colo" -> ScanPhase.COLO_DETECT
             "latency" -> ScanPhase.LATENCY_PROBE
             "download" -> ScanPhase.DOWNLOAD_PROBE
+            "stability" -> ScanPhase.STABILITY_PROBE
             "finalize" -> ScanPhase.FINALIZE
             "completed" -> ScanPhase.COMPLETED
             "failed" -> ScanPhase.FAILED
+            "cancelled", "canceled" -> ScanPhase.CANCELLED
             else -> ScanPhase.IDLE
-        },
-        completed = tested.toInt(),
-        total = total.toInt(),
-        passed = passed.toInt(),
-        message = message,
-        isRunning = status == "running",
-    )
+        }
+        val active = normalizedStatus == STATUS_RUNNING || normalizedStatus == STATUS_PAUSED
+        return ScanProgress(
+            phase = mappedPhase,
+            completed = tested.toInt(),
+            total = total.toInt(),
+            passed = passed.toInt(),
+            message = message,
+            isRunning = active,
+            isPaused = active &&
+                (normalizedStatus == STATUS_PAUSED || (paused && normalizedStatus == STATUS_RUNNING)),
+        )
+    }
+
+    private fun validateEditableSettings(settings: AppSettings): String? = when {
+        settings.downloadSeconds !in 2..60 -> "下载测速时长必须在 2-60 秒之间"
+        settings.latencyRounds !in 1..10 -> "真连接延迟轮数必须在 1-10 之间"
+        settings.stabilityRounds !in 0..5 -> "稳定性复测轮数必须在 0-5 之间"
+        else -> null
+    }
+
+    private fun phaseForFinalStatus(rawStatus: String): ScanPhase =
+        when (rawStatus.lowercase(Locale.US)) {
+            STATUS_COMPLETED -> ScanPhase.COMPLETED
+            "cancelled", "canceled" -> ScanPhase.CANCELLED
+            "failed" -> ScanPhase.FAILED
+            else -> ScanPhase.IDLE
+        }
+
+    private fun isTerminalPhase(phase: ScanPhase): Boolean =
+        phase == ScanPhase.COMPLETED ||
+            phase == ScanPhase.FAILED ||
+            phase == ScanPhase.CANCELLED
 
     private fun ExportOptions.toCore(): ExportOptionsDto {
         val regionKey = when (scope) {
@@ -625,12 +952,20 @@ class MikasaFfiEngineBridge private constructor(
             ).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         }.getOrDefault(System.currentTimeMillis())
 
+    private fun coreErrorMessage(error: Throwable, fallback: String): String = when (error) {
+        is FfiException.Validation -> error.detail
+        is FfiException.NotFound -> error.detail
+        is FfiException.NotImplemented -> error.detail
+        is FfiException.Internal -> error.detail
+        else -> error.message?.takeIf { it.isNotBlank() } ?: fallback
+    }
+
     private inline fun <T> guarded(block: () -> T): BridgeResult<T> = runCatching(block).fold(
         onSuccess = { BridgeResult.Success(it) },
         onFailure = { error ->
             BridgeResult.Failure(
                 code = "CORE_ERROR",
-                message = error.message ?: error::class.java.simpleName,
+                message = coreErrorMessage(error, error::class.java.simpleName),
             )
         },
     )
@@ -638,8 +973,13 @@ class MikasaFfiEngineBridge private constructor(
     companion object {
         private const val SCHEMA_VERSION = 1
         private const val MIN_DOWNLOAD_BYTES = 3 * 1024 * 1024
-        private const val LATENCY_ROUNDS = 4
         private const val PREVIEW_LIMIT = 6000
+        private const val KEY_ANDROID_SETTINGS = "android_ui_settings_json"
+        private const val STATUS_RUNNING = "running"
+        private const val STATUS_PAUSED = "paused"
+        private const val STATUS_COMPLETED = "completed"
+        private val ACTIVE_SCAN_STATUSES = setOf(STATUS_RUNNING, STATUS_PAUSED)
+        private val BUILT_IN_SOURCE_IDS = setOf("official", "cm", "github")
 
         fun create(context: Context): Result<MikasaFfiEngineBridge> = runCatching {
             val info = coreInfo()

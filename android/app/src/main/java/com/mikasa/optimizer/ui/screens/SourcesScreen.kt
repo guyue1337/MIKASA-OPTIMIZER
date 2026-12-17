@@ -51,7 +51,6 @@ import com.mikasa.optimizer.ui.components.SectionTitle
 import com.mikasa.optimizer.ui.components.StatusPill
 import com.mikasa.optimizer.ui.components.WinGhostButton
 import com.mikasa.optimizer.ui.components.WinPrimaryButton
-import com.mikasa.optimizer.ui.components.WinSwitch
 import com.mikasa.optimizer.ui.theme.Mikasa
 import kotlinx.coroutines.launch
 
@@ -82,7 +81,7 @@ private val SourceSpecs = listOf(
         "fofa",
         "FOFA",
         "API",
-        "通过 FOFA 查询接口同步候选地址",
+        "Android 端保留入口，暂未接入查询",
         Icons.Outlined.TravelExplore,
     ),
     SourceSpec(
@@ -96,14 +95,14 @@ private val SourceSpecs = listOf(
         "censys",
         "Censys",
         "API",
-        "通过 Censys 查询接口同步候选地址",
+        "Android 端保留入口，暂未接入查询",
         Icons.Outlined.CloudQueue,
     ),
     SourceSpec(
         "custom",
         "自定义来源",
         "MANUAL",
-        "粘贴文本或导入本地候选列表",
+        "Android 端保留入口，暂未接入自定义 URL",
         Icons.Outlined.Router,
     ),
 )
@@ -129,7 +128,7 @@ fun SourcesScreen(
     ScreenColumn {
         ScreenHeader(
             title = "IP 来源",
-            subtitle = "统一管理官方、社区、API 与本地候选来源",
+            subtitle = "查看来源状态并同步 Android 端已接入的公开候选来源",
             trailing = {
                 StatusPill(
                     text = bridge.coreStatusLabel,
@@ -153,9 +152,9 @@ fun SourcesScreen(
                     )
                     InlineInfo(
                         if (statuses.isEmpty()) {
-                            "核心连接后显示启停状态与候选数量"
+                            "核心连接后显示来源可用状态与候选数量"
                         } else {
-                            "$enabledCount 个来源处于启用状态"
+                            "$enabledCount 个内置来源可直接同步"
                         },
                     )
                 }
@@ -213,7 +212,8 @@ fun SourcesScreen(
 
         MikasaCard {
             SectionTitle("同步说明")
-            InlineInfo("刷新操作会调用共享核心的数据源适配器；网络请求、解析和候选合并均不在 Compose 层重复实现。")
+            InlineInfo("官方、CM 与 GitHub 来源由 Android 适配器拉取，再交给共享核心完成解析、去重、合并与计数。")
+            InlineInfo("FOFA、Censys 与自定义来源目前在 Android 端仅保留配置入口，未提供可用的启停开关。")
             InlineInfo("没有候选统计时保持空状态，不显示示例 IP 或虚构数量。")
         }
     }
@@ -227,6 +227,16 @@ private fun SourceCard(
 ) {
     val palette = Mikasa.palette
     val enabled = status?.enabled == true
+    val statusLabel = when {
+        status == null -> "读取中"
+        enabled -> "可同步"
+        else -> "暂未接入"
+    }
+    val statusTone = when {
+        status == null -> palette.text3
+        enabled -> palette.green
+        else -> palette.amber
+    }
     MikasaCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -282,10 +292,9 @@ private fun SourceCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            WinSwitch(
-                checked = enabled,
-                onCheckedChange = null,
-                enabled = false,
+            StatusPill(
+                text = statusLabel,
+                tone = statusTone,
             )
         }
         Box(
@@ -324,6 +333,7 @@ private fun SourceCard(
                 WinGhostButton(
                     text = "更新",
                     icon = Icons.Outlined.Refresh,
+                    enabled = enabled,
                     onClick = onRefresh,
                 )
             }

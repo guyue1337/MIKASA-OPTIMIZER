@@ -19,8 +19,8 @@ pub fn version() -> &'static str {
 pub use error::CoreError;
 pub use models::*;
 pub use region::{
-    colo_city, global_region_for_colo, group_for_region, node_display_name, region_colos,
-    region_flag, region_for_any_colo, region_for_colo, region_name, region_options, RegionInfo,
-    GLOBAL_REGION_ORDER, REGION_ORDER,
+    colo_city, effective_region_group, global_region_for_colo, group_for_region, node_display_name,
+    region_colos, region_flag, region_for_any_colo, region_for_colo, region_name, region_options,
+    RegionInfo, GLOBAL_REGION_ORDER, REGION_ORDER,
 };
 pub use scoring::score_for;

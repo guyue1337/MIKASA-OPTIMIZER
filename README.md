@@ -1,10 +1,10 @@
 # MIKASA OPTIMIZER · 三笠优选
 
-Windows 与 Android 桌面级 Cloudflare 多地区 IP 优选工具。
+Windows 桌面端与 Android 移动端 Cloudflare 多地区 IP 优选工具。
 
-真实 TCP、HTTPS、colo、延迟与下载测速，支持七地区筛选、结果导出、GitHub 订阅上传和历史复测。
+真实 TCP、HTTPS、colo、真连接延迟与下载测速，支持七地区筛选、结果导出、GitHub 订阅上传和历史复测。
 
-> 当前发布：`v1.1.2`
+> 当前发布：`v1.1.3`
 > 授权方式：非商业使用，禁止商用。
 
 ## 界面预览
@@ -17,27 +17,29 @@ Windows 与 Android 桌面级 Cloudflare 多地区 IP 优选工具。
 
 - 九页界面：总览、IP 来源、扫描任务、地区排名、结果导出、GitHub 上传、历史记录、设置、关于。
 - 七地区优选：香港、台湾、日本、新加坡、韩国、法国、美国；全球其他地区达标节点同样识别并展示。
-- 真实测速：TCP → HTTPS / colo → 多轮延迟 → 实际下载，全部使用真实测速数据。
+- 真实测速：TCP → HTTPS / colo → 多轮真连接延迟 → 实际下载 → 稳定性复测，全部使用真实测速数据。
+- 真连接延迟：参考 v2rayN RealPing 的应用层测速思路，固定候选 IP 与正确 SNI，在同一节点复用持久连接执行多轮真实 HTTPS GET 并读取完整响应；每个节点使用统一总超时预算（首轮 colo 校验样本也计入），统计平均延迟、最小/最大、抖动与丢包，稳定性复测同样以真实 HTTPS 成功率为准。
 - 多来源导入：TXT / CSV、粘贴、URL 订阅、FOFA、Cloudflare 官方段、CM、GitHub Raw、Censys 与社区源。
 - 每地区测速数量可选前 20 / 30 / 50 / 100 / 全部。
 - 结果导出：TXT / CSV、按地区 / 速度 / 延迟筛选、每地区前 5 / 前 10 / 前 30 / 全部，备注字段自由组合。
 - GitHub 上传：支持覆盖全部或追加更新，自动生成 raw / jsDelivr 直链。
 - 地区排名：真实 colo、城市、延迟、下载速度、丢包率，支持排序与复测。
-- 三笠蓝紫深色主题 UI，重做总览参数栏、自绘下拉菜单、统一卡片栅格与高 DPI 字体显示；2K / 4K 屏幕自动适配。
-- 自动检查更新：启动后静默比对 GitHub Releases，状态栏提示新版本，设置页支持手动检查、关闭自动检测与打开发布页。
+- 三笠蓝紫深色主题 UI（固定深色，不再提供浅色切换），重做总览参数栏、自绘下拉菜单、统一卡片栅格；扫描任务页补齐 TCP、HTTPS / 真连接延迟、实际下载与稳定性复测阶段显示，独立进度百分比与对齐日志区，高 DPI 字体显示和 2K / 4K 屏幕自动适配。
+- 自动检查更新：Windows 启动后静默比对 GitHub Releases，状态栏提示新版本，设置页支持手动检查、关闭自动检测与打开发布页；Android 支持应用内下载官方 APK 并交给系统安装器，使用 `SHA256SUMS.txt` 校验完整性。
 
 ## 下载与安装
 
 前往 [Releases](../../releases/latest) 下载：
 
-- `MIKASA_OPTIMIZER_1.1.2_x64_setup.exe`：Windows 安装版，安装到当前用户目录，不需要管理员权限。
-- `MIKASA_OPTIMIZER_1.1.2_x64_portable.zip`：Windows 便携版，解压后双击 `三笠优选.exe`。
-- `MIKASA_OPTIMIZER_1.1.2_android.apk`：Android 安装包。
+- `MIKASA_OPTIMIZER_1.1.3_x64_setup.exe`：Windows 安装版，安装到当前用户目录，不需要管理员权限。
+- `MIKASA_OPTIMIZER_1.1.3_x64_portable.zip`：Windows 便携版，解压后双击 `三笠优选.exe`。
+- `MIKASA_OPTIMIZER_1.1.3_android.apk`：Android 安装包。
+- `SHA256SUMS.txt`：Windows 与 Android 三个正式资产的 SHA-256 校验清单。
 
 ## 软件更新
 
 - Windows 与 Android 启动时都会检查 GitHub Releases；可在设置页关闭“启动时自动检测更新”。
-- Windows 发现新版本后会显示提示并提供下载入口。
+- Windows 发现新版本后会显示提示并提供 GitHub Releases 下载入口。
 - Android 发现新版本后可在应用内下载官方 APK，并交给系统安装器确认安装；首次安装未知来源更新时需要在系统设置中允许。
 - 更新检查只读取公开的版本信息，不上传本地配置、测速结果或凭据。
 
@@ -63,8 +65,8 @@ Windows 数据库位置：
 
 1. 启动软件，等待顶部显示省份与运营商；识别失败可点「重新检测」。
 2. 进入「IP 来源」，导入本地 TXT、CM IP 库、Cloudflare 官方段、GitHub Raw、FOFA 或社区公开源。
-3. 回到「总览」，在顶部参数栏选择每地区保留、测速数量、端口、并发、延迟上限和测速地址。
-4. 点击「开始优选」，在「扫描任务」查看 TCP、HTTPS、colo、延迟、下载与错误日志。
+3. 回到「总览」，在顶部参数栏选择每地区保留、测速数量、端口、并发、真连接延迟上限和测速地址。
+4. 点击「开始优选」，在「扫描任务」查看 TCP、HTTPS / colo、真连接延迟、实际下载、稳定性复测与对齐的实时日志；支持暂停、继续和更快响应的取消。
 5. 扫描结束后进入「地区排名」查看结果，再到「结果导出」筛选并导出。
 
 ## 结果导出

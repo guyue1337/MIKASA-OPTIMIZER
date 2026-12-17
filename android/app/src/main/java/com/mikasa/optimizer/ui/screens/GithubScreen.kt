@@ -8,8 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Save
@@ -26,18 +29,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.mikasa.optimizer.core.BridgeResult
 import com.mikasa.optimizer.core.ExportOptions
 import com.mikasa.optimizer.core.GithubRequest
+import com.mikasa.optimizer.core.GithubUploadResult
 import com.mikasa.optimizer.core.MikasaEngineBridge
 import com.mikasa.optimizer.core.displayMessage
 import com.mikasa.optimizer.security.CredentialKeys
 import com.mikasa.optimizer.security.SecureCredentialStore
 import com.mikasa.optimizer.ui.components.EmptyState
 import com.mikasa.optimizer.ui.components.InlineInfo
+import com.mikasa.optimizer.ui.components.KeyValueRow
 import com.mikasa.optimizer.ui.components.MikasaCard
 import com.mikasa.optimizer.ui.components.ScreenColumn
 import com.mikasa.optimizer.ui.components.ScreenHeader
@@ -65,6 +71,12 @@ fun GithubScreen(
     var overwrite by rememberSaveable { mutableStateOf(false) }
     var checkMessage by remember { mutableStateOf("") }
     var uploadMessage by remember { mutableStateOf("") }
+    var uploadError by remember { mutableStateOf<String?>(null) }
+    var uploadResult by remember { mutableStateOf<GithubUploadResult?>(null) }
+    var uploadedRepository by remember { mutableStateOf("") }
+    var uploadedBranch by remember { mutableStateOf("") }
+    var uploadedDirectory by remember { mutableStateOf("") }
+    var uploading by remember { mutableStateOf(false) }
 
     LaunchedEffect(secureStore) {
         token = secureStore.get(CredentialKeys.GITHUB_TOKEN).orEmpty()
@@ -197,27 +209,51 @@ fun GithubScreen(
                 )
             }
             WinPrimaryButton(
-                text = "上传本轮结果",
+                text = if (uploading) "正在上传…" else "上传本轮结果",
                 icon = Icons.Outlined.CloudUpload,
                 modifier = Modifier.fillMaxWidth(),
+                enabled = !uploading,
                 onClick = {
+                    uploading = true
+                    uploadError = null
+                    uploadMessage = ""
+                    uploadResult = null
                     scope.launch {
-                        when (val bundle = bridge.buildGithubBundle(ExportOptions())) {
-                            is BridgeResult.Success -> {
-                                when (val uploaded = bridge.githubUpload(request(), bundle.value.files)) {
-                                    is BridgeResult.Success -> {
-                                        uploadMessage = uploaded.value.message
-                                        onMessage(uploadMessage)
+                        try {
+                            when (val bundle = bridge.buildGithubBundle(ExportOptions())) {
+                                is BridgeResult.Success -> {
+                                    val target = request()
+                                    when (val uploaded = bridge.githubUpload(target, bundle.value.files)) {
+                                        is BridgeResult.Success -> {
+                                            val result = uploaded.value
+                                            uploadResult = result
+                                            uploadedRepository = target.repository
+                                            uploadedBranch = target.branch
+                                            uploadedDirectory = target.directory
+                                            uploadMessage = result.message
+                                            uploadError = null
+                                            onMessage(uploadMessage.ifBlank { "上传完成" })
+                                        }
+                                        else -> {
+                                            val message = uploaded.displayMessage() ?: "上传失败"
+                                            uploadError = message
+                                            onMessage(message)
+                                        }
                                     }
-                                    else -> onMessage(uploaded.displayMessage() ?: "上传失败")
+                                }
+                                else -> {
+                                    val message = bundle.displayMessage() ?: "无法构建上传包"
+                                    uploadError = message
+                                    onMessage(message)
                                 }
                             }
-                            else -> onMessage(bundle.displayMessage() ?: "无法构建上传包")
+                        } finally {
+                            uploading = false
                         }
                     }
                 },
             )
-            if (checkMessage.isNotBlank() || uploadMessage.isNotBlank()) {
+            if (checkMessage.isNotBlank() || uploadError != null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -234,11 +270,11 @@ fun GithubScreen(
                             color = palette.text1,
                         )
                     }
-                    if (uploadMessage.isNotBlank()) {
+                    if (uploadError != null) {
                         Text(
-                            text = uploadMessage,
+                            text = uploadError.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
-                            color = palette.green,
+                            color = palette.red,
                         )
                     }
                 }
@@ -246,34 +282,149 @@ fun GithubScreen(
         }
 
         MikasaCard {
-            SectionTitle("上传预览", "真实链接只在核心返回后展示")
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(174.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(palette.bg0.copy(alpha = if (palette.isDark) 0.56f else 0.42f))
-                    .border(1.dp, palette.line, RoundedCornerShape(11.dp)),
-            ) {
-                EmptyState(
-                    title = "暂无上传记录",
-                    detail = "完成一轮优选并成功上传后，这里显示提交与 raw/blob 链接",
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                BottomStatusDot(palette.cyan)
-                Text(
-                    text = "等待核心返回上传结果",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.text2,
-                )
-                StatusPill("EMPTY", palette.cyan)
+            val preview = uploadResult
+            SectionTitle(
+                "上传预览",
+                if (preview == null) "真实链接只在核心返回后展示" else "最近一次上传结果",
+            )
+            if (preview == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(174.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.bg0.copy(alpha = if (palette.isDark) 0.56f else 0.42f))
+                        .border(1.dp, palette.line, RoundedCornerShape(11.dp)),
+                ) {
+                    EmptyState(
+                        title = if (uploading) "正在上传结果包" else "暂无上传记录",
+                        detail = if (uploading) {
+                            "等待共享核心与 GitHub 返回提交结果"
+                        } else {
+                            "完成一轮优选并成功上传后，这里显示提交、文件路径与 raw 链接"
+                        },
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BottomStatusDot(if (uploading) palette.amber else palette.cyan)
+                    Text(
+                        text = if (uploading) "正在等待上传结果" else "尚未上传结果",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.text2,
+                    )
+                    StatusPill(if (uploading) "UPLOADING" else "EMPTY", if (uploading) palette.amber else palette.cyan)
+                }
+            } else {
+                val hasCommit = !preview.commitSha.isNullOrBlank()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.bg0.copy(alpha = if (palette.isDark) 0.56f else 0.42f))
+                        .border(1.dp, palette.line, RoundedCornerShape(11.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusPill(if (hasCommit) "UPLOADED" else "SYNCED", palette.green)
+                        Text(
+                            text = preview.message.ifBlank { uploadMessage.ifBlank { "上传完成" } },
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.text1,
+                        )
+                    }
+                    if (uploadedRepository.isNotBlank()) {
+                        KeyValueRow("仓库", uploadedRepository)
+                    }
+                    if (uploadedBranch.isNotBlank()) {
+                        KeyValueRow("分支", uploadedBranch)
+                    }
+                    if (uploadedDirectory.isNotBlank()) {
+                        KeyValueRow("远端目录", uploadedDirectory)
+                    }
+                    preview.commitSha?.takeIf { it.isNotBlank() }?.let { sha ->
+                        KeyValueRow("提交 SHA", sha, valueColor = palette.green)
+                    }
+                    if (preview.uploadedPaths.isNotEmpty()) {
+                        Text(
+                            text = "已上传文件（${preview.uploadedPaths.size}）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.text2,
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 132.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            preview.uploadedPaths.forEach { path ->
+                                Text(
+                                    text = "· $path",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                    ),
+                                    color = palette.text1,
+                                    softWrap = true,
+                                )
+                            }
+                        }
+                    }
+                    if (preview.rawUrls.isNotEmpty()) {
+                        Text(
+                            text = "Raw 链接（${preview.rawUrls.size}）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.text2,
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 160.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            preview.rawUrls.forEach { url ->
+                                Text(
+                                    text = url,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                    ),
+                                    color = palette.blueBright,
+                                    softWrap = true,
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BottomStatusDot(palette.green)
+                    Text(
+                        text = if (hasCommit) {
+                            "已返回提交与 ${preview.uploadedPaths.size} 个文件路径"
+                        } else {
+                            "远端文件已核对，无新增提交"
+                        },
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.text2,
+                    )
+                    StatusPill(if (hasCommit) "UPLOADED" else "SYNCED", palette.green)
+                }
             }
         }
 

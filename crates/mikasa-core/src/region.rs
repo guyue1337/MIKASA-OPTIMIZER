@@ -308,6 +308,22 @@ pub fn group_for_region(region: &str) -> &str {
     }
 }
 
+/// 按本次勾选的目标地区计算下载候选与统计分组：
+/// - `unknown` 保持 `unknown`；
+/// - 已勾选的首选地区保持其地区 key；
+/// - 其他已知地区（包括未勾选的首选地区）统一归入 `global`。
+pub fn effective_region_group<'a>(region: &'a str, selected_regions: &[String]) -> &'a str {
+    if region == "unknown" {
+        "unknown"
+    } else if REGION_ORDER.contains(&region)
+        && selected_regions.iter().any(|key| key == region)
+    {
+        region
+    } else {
+        "global"
+    }
+}
+
 pub fn region_options() -> Vec<RegionInfo> {
     REGION_ORDER
         .iter()
@@ -383,6 +399,22 @@ mod tests {
         assert_eq!(group_for_region("de"), "global");
         assert_eq!(group_for_region("unknown"), "unknown");
         assert_eq!(group_for_region("global"), "global");
+    }
+
+    #[test]
+    fn effective_group_treats_unselected_preferred_region_as_global() {
+        let selected_hk = vec!["hk".to_string()];
+        assert_eq!(effective_region_group("hk", &selected_hk), "hk");
+        assert_eq!(effective_region_group("jp", &selected_hk), "global");
+        assert_eq!(effective_region_group("de", &selected_hk), "global");
+        assert_eq!(effective_region_group("unknown", &selected_hk), "unknown");
+        assert_eq!(effective_region_group("global", &selected_hk), "global");
+
+        let selected_all = REGION_ORDER
+            .iter()
+            .map(|key| (*key).to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(effective_region_group("jp", &selected_all), "jp");
     }
 
     #[test]

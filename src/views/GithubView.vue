@@ -576,7 +576,7 @@ onMounted(load)
                     <label class="number-input"><input v-model.number="minSpeed" type="number" min="0" step="0.5" /><span>MB/s</span></label>
                   </div>
                   <div class="filter-block">
-                    <span class="filter-title">最高 TCP 延迟</span>
+                    <span class="filter-title">最高真连接延迟</span>
                     <div class="preset-row">
                       <button v-for="preset in latencyPresets" :key="`latency-${preset}`" :class="{ active: normalizedMaxLatency === preset }" @click="maxLatency = preset">
                         {{ preset === 0 ? '不限' : `${preset}ms` }}
@@ -612,7 +612,7 @@ onMounted(load)
                   </button>
                   <button class="suffix-toggle" :class="{ active: includeLatency }" @click="includeLatency = !includeLatency">
                     <span class="toggle-check"><Check v-if="includeLatency" :size="10" /></span>
-                    <span class="toggle-copy"><strong>TCP 延迟</strong><em>延迟 42ms</em></span>
+                    <span class="toggle-copy"><strong>真连接延迟</strong><em>延迟 42ms</em></span>
                   </button>
                   <button class="suffix-toggle" :class="{ active: includeColo }" @click="includeColo = !includeColo">
                     <span class="toggle-check"><Check v-if="includeColo" :size="10" /></span>

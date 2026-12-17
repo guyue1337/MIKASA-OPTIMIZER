@@ -25,7 +25,8 @@ class CoreDefaultsTest {
         assertTrue(settings.ipv4Enabled)
         assertTrue(settings.ipv6Enabled)
         assertEquals(64, settings.concurrency)
-        assertEquals(30, settings.perRegionTop)
+        assertEquals(20, settings.perRegionTop)
+        assertEquals(4, settings.latencyRounds)
         assertEquals(1024, settings.scanBudget)
         assertEquals("dark", settings.theme)
     }

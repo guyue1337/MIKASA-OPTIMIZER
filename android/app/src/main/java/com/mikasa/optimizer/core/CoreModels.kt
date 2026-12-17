@@ -7,9 +7,11 @@ enum class ScanPhase {
     COLO_DETECT,
     LATENCY_PROBE,
     DOWNLOAD_PROBE,
+    STABILITY_PROBE,
     FINALIZE,
     COMPLETED,
     FAILED,
+    CANCELLED,
 }
 
 data class BootstrapInfo(
@@ -63,6 +65,7 @@ data class ScanRequest(
     val downloadSeconds: Int = 10,
     val downloadConcurrency: Int = 4,
     val minDownloadMbps: Double = 1.0,
+    val smartSupplement: Boolean = true,
 )
 
 data class ScanProgress(
@@ -73,6 +76,7 @@ data class ScanProgress(
     val currentRegion: String? = null,
     val message: String = "",
     val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
 )
 
 data class ScanLogEntry(
@@ -109,10 +113,11 @@ data class AppSettings(
     val proxyMode: String = "自动检测",
     val defaultPort: Int = 443,
     val concurrency: Int = 64,
-    val perRegionTop: Int = 30,
+    val perRegionTop: Int = 20,
     val downloadTopPerRegion: Int = 30,
     val latencyLimitMs: Int = 1500,
     val downloadSeconds: Int = 10,
+    val latencyRounds: Int = 4,
     val stabilityRounds: Int = 1,
     val downloadConcurrency: Int = 4,
     val scanBudget: Int = 1024,

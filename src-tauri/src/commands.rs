@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 fn db_guard<'a>(state: &'a State<'_, AppState>) -> Result<std::sync::MutexGuard<'a, rusqlite::Connection>, String> {
@@ -46,6 +47,46 @@ fn save_settings_inner(state: &State<'_, AppState>, settings: &AppSettings) -> R
     drop(conn);
     *state.settings.lock().map_err(|e| e.to_string())? = settings.clone();
     Ok(())
+}
+
+fn to_core_settings(settings: &AppSettings) -> mikasa_core::AppSettings {
+    mikasa_core::AppSettings {
+        default_port: settings.default_port,
+        concurrency: settings.concurrency,
+        per_region_top: settings.per_region_top,
+        download_top_per_region: settings.download_top_per_region,
+        latency_limit_ms: settings.latency_limit_ms,
+        speed_limit_mb_s: settings.speed_limit_mb_s,
+        download_seconds: settings.download_seconds,
+        min_download_bytes: settings.min_download_bytes,
+        tcp_timeout_ms: settings.tcp_timeout_ms,
+        https_timeout_ms: settings.https_timeout_ms,
+        latency_rounds: settings.latency_rounds,
+        stability_rounds: settings.stability_rounds,
+        download_threads: settings.download_threads,
+        smart_supplement: settings.smart_supplement,
+        auto_detect_network: settings.auto_detect_network,
+        auto_refresh_sources: settings.auto_refresh_sources,
+        source_refresh_minutes: settings.source_refresh_minutes,
+        download_url: settings.download_url.clone(),
+        backup_download_url: settings.backup_download_url.clone(),
+        speed_source: settings.speed_source.clone(),
+        backup_speed_source: settings.backup_speed_source.clone(),
+        auto_switch_speed_source: settings.auto_switch_speed_source,
+        custom_speed_url: settings.custom_speed_url.clone(),
+        max_candidates: settings.max_candidates,
+        export_dir: settings.export_dir.clone(),
+        log_level: settings.log_level.clone(),
+        ui_scale: settings.ui_scale.clone(),
+        proxy: settings.proxy.clone(),
+        fofa_query_template: settings.fofa_query_template.clone(),
+        fofa_email: settings.fofa_email.clone(),
+        github_repo: settings.github_repo.clone(),
+        github_default_branch: settings.github_default_branch.clone(),
+        github_remote_dir: settings.github_remote_dir.clone(),
+        custom_colo_map: settings.custom_colo_map.clone(),
+        auto_upload_after_scan: settings.auto_upload_after_scan,
+    }
 }
 
 #[tauri::command]
@@ -115,49 +156,13 @@ pub fn save_settings(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    if settings.default_port == 0 {
-        return Err("默认端口必须在 1-65535 之间".to_string());
-    }
-    if settings.concurrency == 0 || settings.concurrency > 512 {
-        return Err("并发数量必须在 1-512 之间".to_string());
-    }
-    if settings.per_region_top == 0 || settings.per_region_top > 500 {
-        return Err("每地区保留数量必须在 1-500 之间".to_string());
-    }
-    if settings.download_top_per_region > 2000 {
-        return Err("每地区测速数量不能超过 2000（0 表示全部）".to_string());
-    }
-    let ui_scale = settings.ui_scale.trim().to_lowercase();
-    if ui_scale != "auto"
-        && !ui_scale
-            .parse::<f64>()
-            .map(|value| (0.75..=2.5).contains(&value))
-            .unwrap_or(false)
-    {
-        return Err("界面缩放必须为自动或 75%-250%".to_string());
-    }
-    if settings.download_seconds < 2 || settings.download_seconds > 120 {
-        return Err("下载测速时长必须在 2-120 秒之间".to_string());
-    }
-    if settings.latency_rounds == 0 || settings.latency_rounds > 10 {
-        return Err("延迟测试轮数必须在 1-10 之间".to_string());
-    }
-    if settings.stability_rounds > 5 {
-        return Err("稳定性复测轮数必须在 0-5 之间".to_string());
-    }
-    if settings.latency_limit_ms <= 0.0 || settings.speed_limit_mb_s <= 0.0 || settings.min_download_bytes < 65536 {
-        return Err("延迟上限、速度下限与最低有效数据量必须为正数".to_string());
-    }
     let mut normalized = settings;
-    normalized.ui_scale = ui_scale;
+    normalized.ui_scale = normalized.ui_scale.trim().to_lowercase();
     normalized.download_url = normalized.download_url.trim().to_string();
     normalized.backup_download_url = normalized.backup_download_url.trim().to_string();
-    if !normalized.download_url.starts_with("https://") {
-        return Err("主测速地址必须使用 HTTPS".to_string());
-    }
-    if !normalized.backup_download_url.is_empty() && !normalized.backup_download_url.starts_with("https://") {
-        return Err("备用测速地址必须使用 HTTPS".to_string());
-    }
+    let mut core_settings = to_core_settings(&normalized);
+    mikasa_core::normalize_settings(&mut core_settings);
+    mikasa_core::validate_settings(&core_settings)?;
     save_settings_inner(&state, &normalized)?;
     if let Some(window) = app.get_webview_window("main") {
         let _ = crate::apply_ui_scale(&window, &state, true);
@@ -663,14 +668,51 @@ pub async fn fetch_all_url_sources(state: State<'_, AppState>) -> Result<Value, 
     Ok(json!({"added": total_added, "updated": total_updated, "failed": failed, "messages": messages}))
 }
 
-#[tauri::command]
-pub fn start_scan(app: AppHandle, state: State<'_, AppState>, request: ScanRequest) -> Result<String, String> {
-    {
-        let running = state.running_scan.lock().map_err(|e| e.to_string())?;
+struct ScanSlot {
+    running_scan: Arc<Mutex<Option<String>>>,
+    scan_id: String,
+}
+
+impl ScanSlot {
+    fn claim(running_scan: Arc<Mutex<Option<String>>>, scan_id: &str) -> Result<Self, String> {
+        let mut running = running_scan.lock().map_err(|e| e.to_string())?;
         if running.is_some() {
             return Err("已有扫描任务在运行".to_string());
         }
+        *running = Some(scan_id.to_string());
+        drop(running);
+        Ok(Self {
+            running_scan,
+            scan_id: scan_id.to_string(),
+        })
     }
+}
+
+impl Drop for ScanSlot {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.running_scan.lock() {
+            if running.as_deref() == Some(self.scan_id.as_str()) {
+                *running = None;
+            }
+        }
+    }
+}
+
+fn acquire_scan_slot<F>(
+    running_scan: Arc<Mutex<Option<String>>>,
+    scan_id: &str,
+    create_record: F,
+) -> Result<ScanSlot, String>
+where
+    F: FnOnce() -> Result<(), String>,
+{
+    let slot = ScanSlot::claim(running_scan, scan_id)?;
+    create_record()?;
+    Ok(slot)
+}
+
+#[tauri::command]
+pub fn start_scan(app: AppHandle, state: State<'_, AppState>, request: ScanRequest) -> Result<String, String> {
     if request.regions.is_empty() {
         return Err("请至少选择一个地区".to_string());
     }
@@ -678,13 +720,12 @@ pub fn start_scan(app: AppHandle, state: State<'_, AppState>, request: ScanReque
         return Err("测试端口无效".to_string());
     }
     let scan_id = format!("scan-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-    {
+    let slot = acquire_scan_slot(state.running_scan.clone(), &scan_id, || {
         let conn = db_guard(&state)?;
-        db::create_scan(&conn, &scan_id, &request)?;
-    }
+        db::create_scan(&conn, &scan_id, &request)
+    })?;
     state.cancel.store(false, Ordering::SeqCst);
     state.paused.store(false, Ordering::SeqCst);
-    *state.running_scan.lock().map_err(|e| e.to_string())? = Some(scan_id.clone());
     if let Ok(mut p) = state.last_progress.lock() {
         *p = Some(ScanProgress {
             scan_id: scan_id.clone(),
@@ -704,13 +745,20 @@ pub fn start_scan(app: AppHandle, state: State<'_, AppState>, request: ScanReque
             if let Ok(conn) = st.db.lock() {
                 let _ = db::finish_scan(&conn, &sid, "failed", 0, 0, 0.0, 0.0);
             }
+            let mut failed_snapshot = None;
             if let Ok(mut p) = st.last_progress.lock() {
                 if let Some(progress) = p.as_mut() {
-                    progress.status = "failed".to_string();
-                    progress.phase = "failed".to_string();
-                    progress.message = err.clone();
-                    progress.finished_at = db::now_text();
+                    if progress.scan_id == sid {
+                        progress.status = "failed".to_string();
+                        progress.phase = "failed".to_string();
+                        progress.message = err.clone();
+                        progress.finished_at = db::now_text();
+                        failed_snapshot = Some(progress.clone());
+                    }
                 }
+            }
+            if let Some(snapshot) = failed_snapshot {
+                let _ = app2.emit("scan-progress", snapshot);
             }
             let _ = app2.emit(
                 "scan-log",
@@ -723,10 +771,8 @@ pub fn start_scan(app: AppHandle, state: State<'_, AppState>, request: ScanReque
             );
             let _ = app2.emit("scan-finished", json!({"scanId": sid, "status": "failed", "count": 0, "error": err}));
         }
-        if let Ok(mut running) = st.running_scan.lock() {
-            *running = None;
-        }
         st.paused.store(false, Ordering::SeqCst);
+        drop(slot);
     });
     Ok(scan_id)
 }
@@ -773,56 +819,21 @@ pub async fn retest_ip(state: State<'_, AppState>, ip: String, port: u16) -> Res
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let parsed = crate::speedtest::parse_ip(ip.trim()).map_err(|e| format!("IP 无效: {e}"))?;
     let mut rounds = Vec::new();
-    // 与 v2rayN 的 tcping 一致：多轮 TCP 握手 RTT，不含 TLS/HTTP 开销。
-    let latency = crate::speedtest::tcp_latency_probe(
-        parsed,
-        port,
-        settings.latency_rounds.clamp(1, 10),
-        settings.tcp_timeout_ms,
-    )
-    .await;
-    for (index, sample) in latency.samples.iter().enumerate() {
-        rounds.push(TestRound {
-            phase: "tcp".to_string(),
-            round: index + 1,
-            latency_ms: Some(*sample),
-            speed_mb_s: None,
-            ok: true,
-            message: format!("第 {} 轮 TCP 握手 {:.1} ms", index + 1, sample),
-        });
-    }
-    if !latency.ok {
-        rounds.push(TestRound {
-            phase: "tcp".to_string(),
-            round: latency.samples.len() + 1,
-            latency_ms: None,
-            speed_mb_s: None,
-            ok: false,
-            message: latency.last_error.clone(),
-        });
-        return Ok(RetestOutcome {
-            ok: false,
-            message: format!("TCP 延迟测试失败：{}", latency.last_error),
-            tcp_ok: false,
-            colo: String::new(),
-            result: None,
-            rounds,
-        });
-    }
-    let trace = crate::speedtest::trace_probe(parsed, port, settings.https_timeout_ms).await;
+    let https_timeout = settings.https_timeout_ms;
+    let trace = crate::speedtest::trace_probe(parsed, port, https_timeout).await;
     if !trace.ok {
         rounds.push(TestRound {
             phase: "https".to_string(),
             round: 1,
-            latency_ms: Some(trace.elapsed_ms),
+            latency_ms: (trace.elapsed_ms > 0.0).then_some(trace.elapsed_ms),
             speed_mb_s: None,
             ok: false,
             message: trace.error.clone(),
         });
         return Ok(RetestOutcome {
             ok: false,
-            message: format!("HTTPS / Cloudflare trace 验证失败：{}", trace.error),
-            tcp_ok: true,
+            message: format!("HTTPS 真连接校验失败：{}", trace.error),
+            tcp_ok: false,
             colo: trace.colo,
             result: None,
             rounds,
@@ -835,10 +846,52 @@ pub async fn retest_ip(state: State<'_, AppState>, ip: String, port: u16) -> Res
         speed_mb_s: None,
         ok: true,
         message: format!(
-            "HTTPS 验证通过 · colo {} · {} · 完整请求 {:.0} ms",
+            "HTTPS 真连接校验通过 · colo {} · {} · 第 1 轮完整响应 {:.0} ms",
             trace.colo, trace.loc, trace.elapsed_ms
         ),
     });
+    // 参考 v2rayN RealPing：通过候选 IP 发起真实 HTTPS GET 并读取完整响应，
+    // 首轮复用上面的真实请求，其余轮次继续采样并统计平均、抖动与丢包。
+    let latency = crate::speedtest::real_ping_probe_with_initial(
+        parsed,
+        port,
+        settings.latency_rounds.clamp(1, 10),
+        https_timeout,
+        Some(trace.elapsed_ms),
+    )
+    .await;
+    for (index, sample) in latency.samples.iter().skip(1).enumerate() {
+        let round = index + 2;
+        rounds.push(TestRound {
+            phase: "latency".to_string(),
+            round,
+            latency_ms: Some(*sample),
+            speed_mb_s: None,
+            ok: true,
+            message: format!("第 {round} 轮 HTTPS 真连接 {:.1} ms（完整响应）", sample),
+        });
+    }
+    if !latency.ok {
+        rounds.push(TestRound {
+            phase: "latency".to_string(),
+            round: latency.samples.len() + 1,
+            latency_ms: None,
+            speed_mb_s: None,
+            ok: false,
+            message: format!(
+                "{}/{} 轮成功 · 丢包 {:.0}% · {}",
+                latency.success, latency.attempts, latency.loss_pct, latency.last_error
+            ),
+        });
+        return Ok(RetestOutcome {
+            ok: false,
+            message: format!("真连接延迟测试失败：{}", latency.last_error),
+            tcp_ok: true,
+            colo: trace.colo,
+            result: None,
+            rounds,
+        });
+    }
     let download = crate::speedtest::download_probe(
         parsed,
         port,
@@ -872,7 +925,11 @@ pub async fn retest_ip(state: State<'_, AppState>, ip: String, port: u16) -> Res
         .map(|list| list.join("/"))
         .unwrap_or_else(|| "手动复测".to_string())
     };
-    let passed = download.ok && download.mb_s >= settings.speed_limit_mb_s && latency.ok;
+    let within_limit =
+        settings.latency_limit_ms <= 0.0 || latency.avg_ms <= settings.latency_limit_ms;
+    let passed =
+        download.ok && download.mb_s >= settings.speed_limit_mb_s && latency.ok && within_limit;
+    let stability = (100.0 - latency.loss_pct).clamp(0.0, 100.0);
     let result = if passed {
         Some(ScanResult {
             id: 0,
@@ -888,7 +945,7 @@ pub async fn retest_ip(state: State<'_, AppState>, ip: String, port: u16) -> Res
             speed_mb_s: download.mb_s,
             speed_mbps: download.mbps,
             loss: latency.loss_pct,
-            stability: 100.0,
+            stability,
             source,
             status: "retested".to_string(),
             tested_at: db::now_text(),
@@ -902,18 +959,31 @@ pub async fn retest_ip(state: State<'_, AppState>, ip: String, port: u16) -> Res
             &conn,
             ip.trim(),
             port,
-            if passed { "passed" } else if download.ok { "speed_below" } else { "download_failed" },
+            if passed {
+                "passed"
+            } else if !within_limit {
+                "latency_below"
+            } else if download.ok {
+                "speed_below"
+            } else {
+                "download_failed"
+            },
             Some(latency.avg_ms),
             Some(download.mb_s),
             Some(latency.loss_pct),
-            Some(100.0),
+            Some(stability),
             &trace.colo,
         );
     }
     Ok(RetestOutcome {
         ok: passed,
         message: if passed {
-            format!("复测通过：{} · TCP {:.1} ms · {:.2} MB/s", trace.colo, latency.avg_ms, download.mb_s)
+            format!("复测通过：{} · 真连接 {:.1} ms · {:.2} MB/s", trace.colo, latency.avg_ms, download.mb_s)
+        } else if !within_limit {
+            format!(
+                "真连接延迟 {:.1} ms 超出上限 {:.0} ms，仅作参考",
+                latency.avg_ms, settings.latency_limit_ms
+            )
         } else if download.ok {
             format!("下载速度 {:.2} MB/s 低于阈值 {:.2} MB/s", download.mb_s, settings.speed_limit_mb_s)
         } else {
@@ -997,16 +1067,27 @@ pub fn get_donation_qr(kind: String) -> Result<String, String> {
     crate::donation::qr_data_url(&kind)
 }
 
-#[tauri::command]
-pub fn open_external_url(url: String) -> Result<(), String> {
+fn validate_external_url(url: &str) -> Result<url::Url, String> {
     let parsed = url::Url::parse(url.trim()).map_err(|_| "外部链接格式无效".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err(format!("仅允许打开 HTTPS 外部链接: {}", parsed.scheme()));
+    }
     let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if host.is_empty() {
+        return Err("外部链接缺少主机名".to_string());
+    }
     if !matches!(
         host.as_str(),
         "github.com" | "raw.githubusercontent.com" | "cdn.jsdelivr.net" | "fofa.info" | "www.fofa.info"
     ) {
         return Err(format!("不允许打开该外部链接: {host}"));
     }
+    Ok(parsed)
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let parsed = validate_external_url(&url)?;
     tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>)
         .map_err(|e| format!("打开外部链接失败: {e}"))
 }
@@ -1332,4 +1413,135 @@ pub fn open_data_dir(app: AppHandle) -> Result<String, String> {
             .map_err(|e| format!("打开目录失败: {e}"))?;
     }
     Ok(dir.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+    use std::thread;
+
+    #[test]
+    fn concurrent_scan_starts_only_claim_one_slot() {
+        const WORKERS: usize = 8;
+        let running_scan = Arc::new(Mutex::new(None::<String>));
+        let barrier = Arc::new(Barrier::new(WORKERS));
+
+        let handles: Vec<_> = (0..WORKERS)
+            .map(|index| {
+                let running_scan = running_scan.clone();
+                let barrier = barrier.clone();
+                thread::spawn(move || {
+                    let scan_id = format!("scan-{index}");
+                    barrier.wait();
+                    let result = acquire_scan_slot(running_scan, &scan_id, || Ok(()));
+                    (scan_id, result)
+                })
+            })
+            .collect();
+
+        let mut winners = Vec::new();
+        for handle in handles {
+            let (scan_id, result) = handle.join().unwrap();
+            match result {
+                Ok(slot) => winners.push((scan_id, slot)),
+                Err(error) => assert_eq!(error, "已有扫描任务在运行"),
+            }
+        }
+
+        assert_eq!(winners.len(), 1);
+        assert_eq!(running_scan.lock().unwrap().as_deref(), Some(winners[0].0.as_str()));
+        drop(winners);
+        assert!(running_scan.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn failed_scan_record_creation_releases_reserved_slot() {
+        let running_scan = Arc::new(Mutex::new(None::<String>));
+        let result = acquire_scan_slot(running_scan.clone(), "scan-failed", || {
+            Err("数据库写入失败".to_string())
+        });
+
+        assert_eq!(result.err().as_deref(), Some("数据库写入失败"));
+        assert!(running_scan.lock().unwrap().is_none());
+
+        let retry = acquire_scan_slot(running_scan.clone(), "scan-retry", || Ok(()))
+            .expect("slot should be reusable after failure");
+        assert_eq!(running_scan.lock().unwrap().as_deref(), Some("scan-retry"));
+        drop(retry);
+        assert!(running_scan.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn external_url_allows_only_https_on_approved_hosts() {
+        let allowed = [
+            "https://github.com/guyue1337/MIKASA-OPTIMIZER/releases/latest",
+            "HTTPS://GITHUB.COM/guyue1337/MIKASA-OPTIMIZER",
+            "https://raw.githubusercontent.com/example/repo/main/README.md",
+            "https://cdn.jsdelivr.net/npm/example",
+            " https://www.fofa.info/ ",
+            "https://fofa.info/",
+        ];
+        for url in allowed {
+            let parsed = validate_external_url(url).unwrap_or_else(|error| {
+                panic!("expected {url} to be allowed, got: {error}");
+            });
+            assert_eq!(parsed.scheme(), "https");
+        }
+        for url in ["http://fofa.info/", " http://www.fofa.info/ "] {
+            let error = validate_external_url(url).unwrap_err();
+            assert!(
+                error.contains("HTTPS"),
+                "expected HTTP rejection for {url}, got: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn external_url_rejects_non_https_schemes() {
+        let rejected = [
+            "file://github.com/C:/Windows/win.ini",
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(1)",
+            "javascript://github.com/%0aalert(1)",
+            "ftp://github.com/archive.zip",
+            "data:text/html,<h1>x</h1>",
+            "mailto:test@github.com",
+        ];
+        for url in rejected {
+            let error = validate_external_url(url).unwrap_err();
+            assert!(
+                error.contains("HTTPS"),
+                "expected scheme rejection for {url}, got: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn external_url_rejects_missing_hosts() {
+        for url in ["", "   ", "https://", "https://:443/path", "//github.com/path"] {
+            let error = validate_external_url(url).unwrap_err();
+            assert!(
+                error.contains("格式无效") || error.contains("缺少主机名"),
+                "expected invalid or hostless URL rejection for {url}, got: {error}"
+            );
+        }
+        assert!(validate_external_url("https:///path").is_err());
+    }
+
+    #[test]
+    fn external_url_rejects_unapproved_hosts_and_userinfo_spoofing() {
+        for url in [
+            "https://evil.example/release",
+            "https://github.com.evil.example/release",
+            "https://github.com@evil.example/release",
+            "https://evilgithub.com/release",
+        ] {
+            let error = validate_external_url(url).unwrap_err();
+            assert!(
+                error.contains("不允许打开该外部链接"),
+                "expected host rejection for {url}, got: {error}"
+            );
+        }
+    }
 }

@@ -9,6 +9,9 @@ pub const TEST_HOST: &str = "speed.cloudflare.com";
 pub const TRACE_URL: &str = "https://speed.cloudflare.com/cdn-cgi/trace";
 pub const DEFAULT_DOWNLOAD_URL: &str = "https://speed.cloudflare.com/__down?bytes=99999999";
 const CLOUDFLARE_SPEED_BYTE_LIMIT: u64 = 99_999_999;
+const REAL_PING_INTERVAL: Duration = Duration::from_millis(100);
+pub const MIN_PROBE_TIMEOUT_MS: u64 = 100;
+pub const MAX_PROBE_TIMEOUT_MS: u64 = 60_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -62,17 +65,23 @@ fn pinned_client(
     ip: IpAddr,
     port: u16,
     host: &str,
-    timeout_secs: u64,
+    request_timeout: Duration,
+    connect_timeout: Duration,
 ) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .use_rustls_tls()
+        .no_proxy()
         .http1_only()
         .user_agent("MikasaOptimizer/1.0")
-        .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(timeout_secs))
+        .connect_timeout(connect_timeout)
+        .timeout(request_timeout)
         .resolve(host, SocketAddr::new(ip, port))
         .build()
         .map_err(|error| format!("创建测速客户端失败: {error}"))
+}
+
+fn clamp_timeout_ms(timeout_ms: u64) -> u64 {
+    timeout_ms.clamp(MIN_PROBE_TIMEOUT_MS, MAX_PROBE_TIMEOUT_MS)
 }
 
 fn endpoint_with_port(url: &str, port: u16) -> Result<reqwest::Url, String> {
@@ -91,7 +100,7 @@ fn endpoint_with_port(url: &str, port: u16) -> Result<reqwest::Url, String> {
 pub async fn tcp_probe(ip: IpAddr, port: u16, timeout_ms: u64) -> TcpProbe {
     let started = Instant::now();
     match tokio::time::timeout(
-        Duration::from_millis(timeout_ms),
+        Duration::from_millis(clamp_timeout_ms(timeout_ms)),
         TcpStream::connect(SocketAddr::new(ip, port)),
     )
     .await
@@ -124,7 +133,7 @@ pub async fn tcp_latency_probe(ip: IpAddr, port: u16, rounds: u8, timeout_ms: u6
     for _ in 0..attempts {
         let started = Instant::now();
         match tokio::time::timeout(
-            Duration::from_millis(timeout_ms),
+            Duration::from_millis(clamp_timeout_ms(timeout_ms)),
             TcpStream::connect(SocketAddr::new(ip, port)),
         )
         .await
@@ -137,6 +146,15 @@ pub async fn tcp_latency_probe(ip: IpAddr, port: u16, rounds: u8, timeout_ms: u6
             Err(_) => errors.push("TCP 连接超时".to_string()),
         }
     }
+    summarize_latency(attempts, values, errors, "TCP 延迟测试全部失败")
+}
+
+fn summarize_latency(
+    attempts: usize,
+    values: Vec<f64>,
+    errors: Vec<String>,
+    fallback_error: &str,
+) -> LatencyProbe {
     if values.is_empty() {
         return LatencyProbe {
             ok: false,
@@ -145,7 +163,7 @@ pub async fn tcp_latency_probe(ip: IpAddr, port: u16, rounds: u8, timeout_ms: u6
             last_error: errors
                 .last()
                 .cloned()
-                .unwrap_or_else(|| "TCP 延迟测试全部失败".to_string()),
+                .unwrap_or_else(|| fallback_error.to_string()),
             ..Default::default()
         };
     }
@@ -173,7 +191,64 @@ pub async fn tcp_latency_probe(ip: IpAddr, port: u16, rounds: u8, timeout_ms: u6
 }
 
 pub async fn trace_probe(ip: IpAddr, port: u16, timeout_ms: u64) -> TraceProbe {
-    let client = match pinned_client(ip, port, TEST_HOST, (timeout_ms / 1000).max(4) + 2) {
+    trace_probe_within(
+        ip,
+        port,
+        Duration::from_millis(clamp_timeout_ms(timeout_ms)),
+    )
+    .await
+}
+
+struct HttpsResponse {
+    status: u16,
+    body: String,
+    elapsed_ms: f64,
+}
+
+async fn https_get_complete_within(
+    client: &reqwest::Client,
+    url: reqwest::Url,
+    deadline: tokio::time::Instant,
+) -> Result<HttpsResponse, String> {
+    let started = Instant::now();
+    let response = match tokio::time::timeout_at(
+        deadline,
+        client
+            .get(url)
+            .header("Cache-Control", "no-cache")
+            .send(),
+    )
+    .await
+    {
+        Ok(Ok(response)) => response,
+        Ok(Err(error)) => return Err(format!("HTTPS 验证失败: {error}")),
+        Err(_) => return Err("HTTPS 验证超时".to_string()),
+    };
+    let status = response.status().as_u16();
+    if !response.status().is_success() {
+        return Err(format!("HTTPS 状态码 {status}"));
+    }
+    let body = match tokio::time::timeout_at(deadline, response.text()).await {
+        Ok(Ok(body)) => body,
+        Ok(Err(error)) => return Err(format!("读取 HTTPS 响应失败: {error}")),
+        Err(_) => return Err("HTTPS 验证超时".to_string()),
+    };
+    Ok(HttpsResponse {
+        status,
+        body,
+        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
+async fn trace_probe_within(ip: IpAddr, port: u16, budget: Duration) -> TraceProbe {
+    if budget.is_zero() {
+        return TraceProbe {
+            error: "HTTPS 验证超时".to_string(),
+            ..Default::default()
+        };
+    }
+    let connect_timeout = budget.min(Duration::from_secs(5));
+    let client = match pinned_client(ip, port, TEST_HOST, budget, connect_timeout) {
         Ok(client) => client,
         Err(error) => {
             return TraceProbe {
@@ -191,53 +266,21 @@ pub async fn trace_probe(ip: IpAddr, port: u16, timeout_ms: u64) -> TraceProbe {
             }
         }
     };
-    let started = Instant::now();
-    let result = tokio::time::timeout(
-        Duration::from_millis(timeout_ms),
-        client
-            .get(url)
-            .header("Cache-Control", "no-cache")
-            .header("Connection", "close")
-            .send(),
-    )
-    .await;
-    let response = match result {
-        Ok(Ok(response)) => response,
-        Ok(Err(error)) => {
-            return TraceProbe {
-                error: format!("HTTPS 验证失败: {error}"),
-                ..Default::default()
-            }
-        }
-        Err(_) => {
-            return TraceProbe {
-                error: "HTTPS 验证超时".to_string(),
-                ..Default::default()
-            }
-        }
-    };
-    let status = response.status().as_u16();
-    if !response.status().is_success() {
-        return TraceProbe {
-            status,
-            error: format!("HTTPS 状态码 {status}"),
-            ..Default::default()
-        };
-    }
-    let body = match response.text().await {
-        Ok(text) => text,
+    let deadline = tokio::time::Instant::now() + budget;
+    let response = match https_get_complete_within(&client, url, deadline).await {
+        Ok(response) => response,
         Err(error) => {
             return TraceProbe {
-                status,
-                error: format!("读取 CF trace 失败: {error}"),
+                error,
                 ..Default::default()
             }
         }
     };
+    let status = response.status;
     let mut colo = String::new();
     let mut loc = String::new();
     let mut server_ip = String::new();
-    for line in body.lines() {
+    for line in response.body.lines() {
         if let Some(value) = line.strip_prefix("colo=") {
             colo = value.trim().to_ascii_uppercase();
         } else if let Some(value) = line.strip_prefix("loc=") {
@@ -246,7 +289,7 @@ pub async fn trace_probe(ip: IpAddr, port: u16, timeout_ms: u64) -> TraceProbe {
             server_ip = value.trim().to_string();
         }
     }
-    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let elapsed_ms = response.elapsed_ms;
     if colo.is_empty() {
         return TraceProbe {
             status,
@@ -266,8 +309,94 @@ pub async fn trace_probe(ip: IpAddr, port: u16, timeout_ms: u64) -> TraceProbe {
     }
 }
 
+/// 参考 v2rayN RealPing 的应用层测速思路：固定候选 IP 与正确 SNI，
+/// 复用同一节点的 pinned HTTP 客户端完成真实 HTTPS GET（读取完整响应）。
+/// 统计口径为本项目的多轮平均/抖动/丢包，而不是 v2rayN 的两次取样最小值。
+pub async fn real_ping_probe(
+    ip: IpAddr,
+    port: u16,
+    rounds: u8,
+    timeout_ms: u64,
+) -> LatencyProbe {
+    real_ping_probe_with_initial(ip, port, rounds, timeout_ms, None).await
+}
+
+/// 可复用一次已经完成的真实 HTTPS 样本（例如 colo 校验请求），
+/// 其余轮次复用同一 pinned 客户端（允许 HTTP/1.1 keep-alive），
+/// 共享一个节点级总超时预算，按顺序采样并保留失败率。
+pub async fn real_ping_probe_with_initial(
+    ip: IpAddr,
+    port: u16,
+    rounds: u8,
+    timeout_ms: u64,
+    initial_ms: Option<f64>,
+) -> LatencyProbe {
+    let attempts = rounds.clamp(1, 10) as usize;
+    let total_budget = Duration::from_millis(clamp_timeout_ms(timeout_ms));
+    let mut values = Vec::with_capacity(attempts);
+    let mut errors = Vec::new();
+    let initial_duration = initial_ms
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(|value| Duration::from_secs_f64((value / 1000.0).min(total_budget.as_secs_f64())))
+        .unwrap_or_default();
+    if let Some(value) = initial_ms.filter(|value| value.is_finite() && *value > 0.0) {
+        if initial_duration < total_budget {
+            values.push(value);
+        }
+    }
+    let remaining = attempts.saturating_sub(values.len());
+    let deadline = tokio::time::Instant::now() + total_budget.saturating_sub(initial_duration);
+    if remaining == 0 {
+        return summarize_latency(attempts, values, errors, "HTTPS 真连接延迟测试全部失败");
+    }
+    let connect_timeout = total_budget.min(Duration::from_secs(5));
+    let client = match pinned_client(ip, port, TEST_HOST, total_budget, connect_timeout) {
+        Ok(client) => client,
+        Err(error) => {
+            errors.push(error);
+            return summarize_latency(attempts, values, errors, "HTTPS 真连接延迟测试全部失败");
+        }
+    };
+    let url = match endpoint_with_port(TRACE_URL, port) {
+        Ok(url) => url,
+        Err(error) => {
+            errors.push(error);
+            return summarize_latency(attempts, values, errors, "HTTPS 真连接延迟测试全部失败");
+        }
+    };
+    for _ in 0..remaining {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            errors.push(format!(
+                "RealPing 总超时预算耗尽（{} ms）",
+                total_budget.as_millis()
+            ));
+            break;
+        }
+        if !values.is_empty() {
+            let remaining_budget = deadline.saturating_duration_since(now);
+            tokio::time::sleep(REAL_PING_INTERVAL.min(remaining_budget)).await;
+        }
+        let now = tokio::time::Instant::now();
+        let remaining_budget = deadline.saturating_duration_since(now);
+        if remaining_budget.is_zero() {
+            errors.push(format!(
+                "RealPing 总超时预算耗尽（{} ms）",
+                total_budget.as_millis()
+            ));
+            break;
+        }
+        match https_get_complete_within(&client, url.clone(), deadline).await {
+            Ok(response) if response.elapsed_ms > 0.0 => values.push(response.elapsed_ms),
+            Ok(_) => errors.push("HTTPS 真连接未产生有效耗时".to_string()),
+            Err(error) => errors.push(error),
+        }
+    }
+    summarize_latency(attempts, values, errors, "HTTPS 真连接延迟测试全部失败")
+}
+
 pub async fn latency_probe(ip: IpAddr, port: u16, rounds: u8, timeout_ms: u64) -> LatencyProbe {
-    latency_probe_with_initial(ip, port, rounds, timeout_ms, None).await
+    real_ping_probe(ip, port, rounds, timeout_ms).await
 }
 
 pub async fn latency_probe_with_initial(
@@ -277,56 +406,7 @@ pub async fn latency_probe_with_initial(
     timeout_ms: u64,
     initial_ms: Option<f64>,
 ) -> LatencyProbe {
-    let attempts = rounds.max(1) as usize;
-    let mut values = Vec::new();
-    let mut errors = Vec::new();
-    if let Some(value) = initial_ms {
-        if value > 0.0 {
-            values.push(value);
-        }
-    }
-    let remaining = attempts.saturating_sub(values.len());
-    for _ in 0..remaining {
-        let result = trace_probe(ip, port, timeout_ms).await;
-        if result.ok {
-            values.push(result.elapsed_ms);
-        } else {
-            errors.push(result.error);
-        }
-    }
-    if values.is_empty() {
-        return LatencyProbe {
-            ok: false,
-            attempts,
-            loss_pct: 100.0,
-            last_error: errors
-                .last()
-                .cloned()
-                .unwrap_or_else(|| "延迟测试全部失败".to_string()),
-            ..Default::default()
-        };
-    }
-    let success = values.len();
-    let average = values.iter().sum::<f64>() / success as f64;
-    let minimum = values.iter().cloned().fold(f64::MAX, f64::min);
-    let maximum = values.iter().cloned().fold(f64::MIN, f64::max);
-    let variance = values
-        .iter()
-        .map(|value| (value - average).powi(2))
-        .sum::<f64>()
-        / success as f64;
-    LatencyProbe {
-        ok: success * 2 >= attempts,
-        avg_ms: average,
-        min_ms: minimum,
-        max_ms: maximum,
-        jitter_ms: variance.sqrt(),
-        loss_pct: (attempts - success) as f64 / attempts as f64 * 100.0,
-        success,
-        attempts,
-        samples: values,
-        last_error: errors.last().cloned().unwrap_or_default(),
-    }
+    real_ping_probe_with_initial(ip, port, rounds, timeout_ms, initial_ms).await
 }
 
 pub async fn download_probe(
@@ -360,7 +440,13 @@ pub async fn download_probe(
             }
         }
     };
-    let client = match pinned_client(ip, port, &host, duration_secs + 25) {
+    let client = match pinned_client(
+        ip,
+        port,
+        &host,
+        Duration::from_secs(duration_secs + 25),
+        Duration::from_secs(4),
+    ) {
         Ok(client) => client,
         Err(error) => {
             return DownloadProbe {
@@ -580,6 +666,85 @@ mod tests {
         assert_eq!(probe.samples.len(), 4);
         assert!(probe.avg_ms >= 0.0);
         assert!(probe.min_ms <= probe.max_ms);
+    }
+
+    #[test]
+    fn latency_summary_keeps_average_jitter_and_loss() {
+        let probe = summarize_latency(
+            4,
+            vec![100.0, 80.0],
+            vec!["timeout 1".to_string(), "timeout 2".to_string()],
+            "fallback",
+        );
+
+        assert!(probe.ok);
+        assert_eq!(probe.attempts, 4);
+        assert_eq!(probe.success, 2);
+        assert!((probe.avg_ms - 90.0).abs() < 1e-9);
+        assert_eq!(probe.min_ms, 80.0);
+        assert_eq!(probe.max_ms, 100.0);
+        assert!((probe.jitter_ms - 10.0).abs() < 1e-9);
+        assert!((probe.loss_pct - 50.0).abs() < 1e-9);
+        assert_eq!(probe.last_error, "timeout 2");
+    }
+
+    #[test]
+    fn latency_summary_marks_all_failed_attempts() {
+        let probe = summarize_latency(
+            3,
+            Vec::new(),
+            vec!["HTTPS 验证超时".to_string()],
+            "fallback",
+        );
+
+        assert!(!probe.ok);
+        assert_eq!(probe.attempts, 3);
+        assert_eq!(probe.success, 0);
+        assert_eq!(probe.loss_pct, 100.0);
+        assert_eq!(probe.last_error, "HTTPS 验证超时");
+    }
+
+    #[tokio::test]
+    async fn real_ping_accepts_an_existing_full_response_sample() {
+        let probe = real_ping_probe_with_initial(
+            IpAddr::from([127, 0, 0, 1]),
+            443,
+            1,
+            1000,
+            Some(123.4),
+        )
+        .await;
+
+        assert!(probe.ok);
+        assert_eq!(probe.attempts, 1);
+        assert_eq!(probe.success, 1);
+        assert_eq!(probe.samples, vec![123.4]);
+        assert_eq!(probe.loss_pct, 0.0);
+    }
+
+    #[tokio::test]
+    async fn real_ping_budget_includes_the_initial_sample() {
+        let probe = real_ping_probe_with_initial(
+            IpAddr::from([127, 0, 0, 1]),
+            443,
+            3,
+            100,
+            Some(150.0),
+        )
+        .await;
+
+        assert!(!probe.ok);
+        assert_eq!(probe.attempts, 3);
+        assert_eq!(probe.success, 0);
+        assert_eq!(probe.loss_pct, 100.0);
+        assert!(probe.last_error.contains("总超时预算耗尽"));
+    }
+
+    #[test]
+    fn probe_timeout_is_bounded() {
+        assert_eq!(clamp_timeout_ms(0), MIN_PROBE_TIMEOUT_MS);
+        assert_eq!(clamp_timeout_ms(u64::MAX), MAX_PROBE_TIMEOUT_MS);
+        assert_eq!(clamp_timeout_ms(8_000), 8_000);
     }
 
     #[test]

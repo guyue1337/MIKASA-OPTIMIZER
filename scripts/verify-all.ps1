@@ -196,6 +196,7 @@ function Get-AndroidSdk {
     if ($env:LOCALAPPDATA) {
         $candidates += (Join-Path $env:LOCALAPPDATA 'Android\Sdk')
     }
+    $candidates += 'D:\Tools\android-sdk'
     $candidates += 'C:\Android\Sdk'
 
     foreach ($candidate in @($candidates | Where-Object { $_ } | Select-Object -Unique)) {

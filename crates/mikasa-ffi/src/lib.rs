@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn ffi_exposes_the_frozen_version_and_region_order() {
         let info = core_info();
-        assert_eq!(info.version, "1.1.2");
+        assert_eq!(info.version, "1.1.3");
         assert_eq!(
             info.region_order,
             vec!["hk", "tw", "jp", "sg", "kr", "fr", "us"]
@@ -295,6 +295,57 @@ mod tests {
         assert_eq!(second.added, 0);
         assert_eq!(second.duplicates, 1);
         assert_eq!(second.total, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn engine_settings_validation_matches_shared_rules() {
+        let dir = std::env::temp_dir().join(format!(
+            "mikasa-ffi-settings-test-{}",
+            std::process::id() as u64 + 31
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = MikasaEngine::new(dir.to_string_lossy().to_string());
+
+        let mut settings: AppSettings =
+            serde_json::from_str(&engine.get_settings_json().unwrap()).unwrap();
+        settings.concurrency = 0;
+        let error = engine
+            .set_settings_json(serde_json::to_string(&settings).unwrap())
+            .unwrap_err();
+        assert!(error.to_string().contains("并发"));
+
+        let mut settings: AppSettings =
+            serde_json::from_str(&engine.get_settings_json().unwrap()).unwrap();
+        settings.download_seconds = 61;
+        assert!(engine
+            .set_settings_json(serde_json::to_string(&settings).unwrap())
+            .is_err());
+
+        let mut settings: AppSettings =
+            serde_json::from_str(&engine.get_settings_json().unwrap()).unwrap();
+        settings.download_url = " http://speed.cloudflare.com/__down ".to_string();
+        assert!(engine
+            .set_settings_json(serde_json::to_string(&settings).unwrap())
+            .is_err());
+
+        let mut settings: AppSettings =
+            serde_json::from_str(&engine.get_settings_json().unwrap()).unwrap();
+        settings.download_url = " https://speed.cloudflare.com/__down ".to_string();
+        settings.download_seconds = 60;
+        settings.download_threads = 32;
+        engine
+            .set_settings_json(serde_json::to_string(&settings).unwrap())
+            .expect("valid settings should save");
+        let stored: AppSettings =
+            serde_json::from_str(&engine.get_settings_json().unwrap()).unwrap();
+        assert_eq!(
+            stored.download_url,
+            "https://speed.cloudflare.com/__down"
+        );
+        assert_eq!(stored.download_seconds, 60);
+        assert_eq!(stored.download_threads, 32);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

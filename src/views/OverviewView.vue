@@ -55,10 +55,14 @@ const preferredKeys = computed(() => new Set(state.regions.map((region) => regio
 const selectedCount = computed(() => state.selectedRegions.length)
 const allSelected = computed(() => isAllSelected())
 const busy = computed(() => state.scan?.status === 'running')
+const paused = computed(() => state.scan?.status === 'paused')
+const cancelling = computed(() => state.scan?.status === 'cancelling')
 const scanActive = computed(
   () => state.scan?.status === 'running' || state.scan?.status === 'paused' || state.scan?.status === 'cancelling',
 )
 const scanCompleted = computed(() => state.scan?.status === 'completed')
+const scanFailed = computed(() => state.scan?.status === 'failed')
+const scanCancelled = computed(() => state.scan?.status === 'cancelled')
 const hasResults = computed(() => state.dashboard.usable > 0)
 
 /**
@@ -168,6 +172,31 @@ const latencyLimitOptions = [
   { label: '1500 ms', value: 1500 },
   { label: '2000 ms', value: 2000 },
 ]
+type NumberOption = { label: string; value: number }
+function withCurrentNumber(
+  options: NumberOption[],
+  current: number,
+  labelFor: (value: number) => string,
+): NumberOption[] {
+  const numeric = Number(current)
+  if (!Number.isFinite(numeric) || options.some((option) => option.value === numeric)) return options
+  return [...options, { label: labelFor(numeric), value: numeric }].sort((a, b) => a.value - b.value)
+}
+const perRegionTopSelectOptions = computed(() =>
+  withCurrentNumber(perRegionTopOptions, state.settings.perRegionTop, (value) => `${value} 个`),
+)
+const downloadTopSelectOptions = computed(() =>
+  withCurrentNumber(downloadTopOptions, state.settings.downloadTopPerRegion, (value) => (value === 0 ? '全部' : `前 ${value}`)),
+)
+const portSelectOptions = computed(() =>
+  withCurrentNumber(portOptions, state.settings.defaultPort, (value) => String(value)),
+)
+const concurrencySelectOptions = computed(() =>
+  withCurrentNumber(concurrencyOptions, state.settings.concurrency, (value) => String(value)),
+)
+const latencyLimitSelectOptions = computed(() =>
+  withCurrentNumber(latencyLimitOptions, state.settings.latencyLimitMs, (value) => `${value} ms`),
+)
 const speedSourceOptions = [
   { label: '自动选择', value: 'auto' },
   { label: 'Cloudflare', value: 'cloudflare' },
@@ -445,8 +474,10 @@ function progressPercent(stats: { tested: number; total: number } | null) {
 }
 
 const overallPercent = computed(() => {
-  if (!state.scan || !scanActive.value) return hasResults.value ? 100 : 0
-  return progressPercent(state.scan)
+  if (!state.scan) return hasResults.value ? 100 : 0
+  if (scanCompleted.value) return 100
+  if (scanActive.value || scanFailed.value || scanCancelled.value) return progressPercent(state.scan)
+  return hasResults.value ? 100 : 0
 })
 
 const coverageRows = computed(() => {
@@ -490,23 +521,23 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
         <div class="hero-param-grid">
           <div class="hero-param">
             <span>每地区保留</span>
-            <AppSelect v-model.number="state.settings.perRegionTop" :options="perRegionTopOptions" :disabled="scanActive" compact aria-label="每地区保留数量" />
+            <AppSelect v-model.number="state.settings.perRegionTop" :options="perRegionTopSelectOptions" :disabled="scanActive" compact aria-label="每地区保留数量" />
           </div>
-          <div class="hero-param" title="每个地区只把 TCP 延迟最快的前 N 个候选送进下载测速；全部 = 不限制">
+          <div class="hero-param" title="每个地区只把真连接延迟最快的前 N 个候选送进下载测速；全部 = 不限制">
             <span>每地区测速</span>
-            <AppSelect v-model.number="state.settings.downloadTopPerRegion" :options="downloadTopOptions" :disabled="scanActive" compact aria-label="每地区测速数量" />
+            <AppSelect v-model.number="state.settings.downloadTopPerRegion" :options="downloadTopSelectOptions" :disabled="scanActive" compact aria-label="每地区测速数量" />
           </div>
           <div class="hero-param">
             <span>测试端口</span>
-            <AppSelect v-model.number="state.settings.defaultPort" :options="portOptions" :disabled="scanActive" compact aria-label="测试端口" />
+            <AppSelect v-model.number="state.settings.defaultPort" :options="portSelectOptions" :disabled="scanActive" compact aria-label="测试端口" />
           </div>
           <div class="hero-param">
             <span>并发</span>
-            <AppSelect v-model.number="state.settings.concurrency" :options="concurrencyOptions" :disabled="scanActive" compact aria-label="并发数量" />
+            <AppSelect v-model.number="state.settings.concurrency" :options="concurrencySelectOptions" :disabled="scanActive" compact aria-label="并发数量" />
           </div>
           <div class="hero-param">
             <span>延迟上限</span>
-            <AppSelect v-model.number="state.settings.latencyLimitMs" :options="latencyLimitOptions" :disabled="scanActive" compact aria-label="延迟上限" />
+            <AppSelect v-model.number="state.settings.latencyLimitMs" :options="latencyLimitSelectOptions" :disabled="scanActive" compact aria-label="延迟上限" />
           </div>
           <div class="hero-param" :title="sourceLabel ? `当前测速源：${sourceLabel}\n${sourceUrl}` : '测速地址'">
             <span>测速地址</span>
@@ -516,7 +547,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
       </div>
       <button class="btn-primary start-btn hero-start" :disabled="scanActive || selectedCount === 0" @click="onStart">
         <Play :size="15" fill="currentColor" />
-        {{ busy ? '扫描中' : '开始优选' }}
+        {{ busy ? '扫描中' : paused ? '已暂停' : cancelling ? '正在取消' : '开始优选' }}
       </button>
       <img class="hero-sakura" :src="sakuraBranch" alt="" aria-hidden="true" />
       <div class="hero-earth-img" :style="{ backgroundImage: `url(${earthHero})` }"></div>
@@ -656,8 +687,14 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
               {{
                 busy
                   ? '正在测速'
-                  : scanActive
+                  : paused
                     ? '任务已暂停'
+                    : cancelling
+                      ? '正在取消任务'
+                      : scanFailed
+                        ? '扫描失败'
+                        : scanCancelled
+                          ? '扫描已取消'
                     : scanCompleted
                       ? '本轮优选完成'
                       : hasResults
@@ -669,8 +706,14 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
               {{
                 busy
                   ? state.scan?.message
-                  : scanActive
+                  : paused
                     ? '任务已暂停，可在扫描任务页继续或取消'
+                    : cancelling
+                      ? '正在停止扫描任务'
+                      : scanFailed
+                        ? (state.scan?.message || '请前往扫描任务页查看错误日志')
+                        : scanCancelled
+                          ? '扫描已取消，未产生新的结果'
                     : scanCompleted
                       ? `本轮找到 ${state.dashboard.usable} 个优质 IP`
                       : hasResults
@@ -682,7 +725,7 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
         </div>
         <div class="summary-progress">
           <div class="summary-progress-head">
-            <span>{{ state.scan ? '整体进度' : hasResults ? '结果状态' : '整体进度' }}</span>
+            <span>{{ state.scan ? (scanCompleted ? '本轮进度' : '当前阶段进度') : hasResults ? '结果状态' : '当前阶段进度' }}</span>
             <strong>{{ state.scan ? `${overallPercent}%` : hasResults ? '已完成' : '0%' }}</strong>
           </div>
           <div class="progress-track"><span :style="{ width: `${overallPercent}%` }"></span></div>

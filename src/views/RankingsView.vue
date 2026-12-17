@@ -85,10 +85,10 @@ const sortLabel = computed(() => {
   return '综合评分'
 })
 const sortHint = computed(() => {
-  if (sortMode.value === 'latency') return '按 TCP 平均延迟从低到高'
+  if (sortMode.value === 'latency') return '按真连接平均延迟从低到高'
   if (sortMode.value === 'speed') return '按真实下载速度从高到低'
   if (sortMode.value === 'loss') return '按丢包率从低到高'
-  return '下载速度 60% + TCP 延迟 30% + 丢包率 10%'
+  return '下载速度 60% + 真连接延迟 30% + 丢包率 10%'
 })
 
 async function load() {
@@ -117,7 +117,7 @@ function openDetail(row: ScanResult) {
       latencyMs: row.latency,
       speedMbS: null,
       ok: true,
-      message: `数据库记录：平均延迟 ${row.latency.toFixed(1)} ms，抖动 ${row.jitter.toFixed(1)} ms，丢包 ${row.loss.toFixed(1)}%`,
+      message: `数据库记录：平均真连接延迟 ${row.latency.toFixed(1)} ms，抖动 ${row.jitter.toFixed(1)} ms，丢包 ${row.loss.toFixed(1)}%`,
     },
     {
       phase: 'download',
@@ -154,7 +154,7 @@ function batchRetest() {
   if (!targets.length) return
   dialog.warning({
     title: '批量复测确认',
-    content: `将对当前列表前 ${targets.length} 个 IP 重新执行 TCP、HTTPS、多轮延迟和真实下载测试。该过程可能持续数分钟。`,
+    content: `将对当前列表前 ${targets.length} 个 IP 重新执行 HTTPS 真连接校验、多轮真连接延迟和真实下载测试。该过程可能持续数分钟。`,
     positiveText: '开始复测',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -266,7 +266,7 @@ watch(
           <i></i>当前排序 · <strong>{{ sortLabel }}</strong><em>{{ sortHint }}</em>
         </span>
       </div>
-      <div class="rank-note">正式通过的结果始终排在参考结果之前；延迟为 TCP 握手 RTT（对齐 v2rayN），国家/城市由真实 CF-RAY colo 推导，不按 IP 段猜测；未达标 IP 仅展示，不进入正式导出。</div>
+      <div class="rank-note">正式通过的结果始终排在参考结果之前；延迟为真实 HTTPS 请求完整响应耗时（参考 v2rayN RealPing，每轮固定候选 IP 与正确 SNI），国家/城市由真实 CF-RAY colo 推导，不按 IP 段猜测；未达标 IP 仅展示，不进入正式导出。</div>
 
       <div class="table-wrap">
         <div class="rank-row table-head">

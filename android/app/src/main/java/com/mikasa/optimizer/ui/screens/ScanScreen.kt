@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,11 +42,9 @@ import com.mikasa.optimizer.core.ScanLogEntry
 import com.mikasa.optimizer.core.ScanPhase
 import com.mikasa.optimizer.core.ScanProgress
 import com.mikasa.optimizer.core.displayMessage
-import com.mikasa.optimizer.service.ScanForegroundService
-import com.mikasa.optimizer.ui.components.ConsolePanel
-import com.mikasa.optimizer.ui.components.EmptyState
 import com.mikasa.optimizer.ui.components.InlineInfo
 import com.mikasa.optimizer.ui.components.MikasaCard
+import com.mikasa.optimizer.ui.components.ScanLogPanel
 import com.mikasa.optimizer.ui.components.ScreenColumn
 import com.mikasa.optimizer.ui.components.ScreenHeader
 import com.mikasa.optimizer.ui.components.SectionTitle
@@ -56,9 +53,6 @@ import com.mikasa.optimizer.ui.components.WinGhostButton
 import com.mikasa.optimizer.ui.components.WinProgress
 import com.mikasa.optimizer.ui.theme.Mikasa
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private data class ScanStage(
     val phase: ScanPhase,
@@ -69,11 +63,10 @@ private data class ScanStage(
 
 private val ScanStages = listOf(
     ScanStage(ScanPhase.TCP_PROBE, "TCP 探测", "建立连接并筛除不可达地址", "01"),
-    ScanStage(ScanPhase.HTTPS_PROBE, "HTTPS 探测", "确认 Cloudflare 入口与响应", "02"),
-    ScanStage(ScanPhase.COLO_DETECT, "colo 识别", "解析边缘节点与地区信息", "03"),
-    ScanStage(ScanPhase.LATENCY_PROBE, "延迟复测", "多轮采样并计算稳定性", "04"),
-    ScanStage(ScanPhase.DOWNLOAD_PROBE, "下载测速", "按核心配额测试真实吞吐", "05"),
-    ScanStage(ScanPhase.FINALIZE, "评分排序", "按共享评分规则生成最终结果", "06"),
+    ScanStage(ScanPhase.HTTPS_PROBE, "HTTPS / colo / 真连接延迟", "校验 Cloudflare 入口并多轮 HTTPS 实连", "02"),
+    ScanStage(ScanPhase.DOWNLOAD_PROBE, "下载测速", "按核心配额测试真实吞吐", "03"),
+    ScanStage(ScanPhase.STABILITY_PROBE, "稳定性复测", "真实 HTTPS 请求成功率复测", "04"),
+    ScanStage(ScanPhase.FINALIZE, "评分排序", "按共享评分规则生成最终结果", "05"),
 )
 
 @Composable
@@ -82,7 +75,6 @@ fun ScanScreen(
     onMessage: (String) -> Unit,
 ) {
     val palette = Mikasa.palette
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val progress: ScanProgress by bridge.observeScanProgress()
         .collectAsState(initial = ScanProgress())
@@ -93,26 +85,40 @@ fun ScanScreen(
             logs = (logs + entry).takeLast(200)
         }
     }
-    val fraction = if (progress.total > 0) {
-        progress.completed.toFloat() / progress.total
-    } else {
-        0f
+    val completed = progress.phase == ScanPhase.COMPLETED && !progress.isRunning
+    val fraction = when {
+        completed -> 1f
+        progress.total > 0 -> (progress.completed.toFloat() / progress.total).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val statusText = when {
+        progress.isPaused -> "已暂停"
+        progress.isRunning -> "运行中"
+        progress.phase == ScanPhase.COMPLETED -> "已完成"
+        progress.phase == ScanPhase.FAILED -> "失败"
+        progress.phase == ScanPhase.CANCELLED -> "已取消"
+        else -> "等待任务"
+    }
+    val statusTone = when {
+        progress.isPaused -> palette.amber
+        progress.isRunning -> palette.green
+        progress.phase == ScanPhase.COMPLETED -> palette.green
+        progress.phase == ScanPhase.FAILED -> palette.red
+        progress.phase == ScanPhase.CANCELLED -> palette.amber
+        else -> palette.pink
     }
 
     ScreenColumn {
         ScreenHeader(
             title = "扫描任务",
-            subtitle = "真实阶段、地区进度、延迟、下载测速与错误日志",
+            subtitle = "真实阶段、真连接延迟、下载测速与错误日志",
             trailing = {
-                StatusPill(
-                    text = if (progress.isRunning) "运行中" else "等待任务",
-                    tone = if (progress.isRunning) palette.green else palette.pink,
-                )
+                StatusPill(text = statusText, tone = statusTone)
             },
         )
 
         MikasaCard {
-            SectionTitle("当前阶段", progress.phase.name)
+            SectionTitle("当前阶段", phaseLabel(progress.phase, completed))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -135,10 +141,12 @@ fun ScanScreen(
                 ) {
                     Text(
                         text = "%02d".format(
-                            ScanStages.indexOfFirst { it.phase == progress.phase }
-                                .takeIf { it >= 0 }
-                                ?.plus(1)
-                                ?: 0,
+                            when {
+                                completed -> ScanStages.size
+                                else -> ScanStages.indexOfFirst {
+                                    it.phase == normalizedStagePhase(progress.phase)
+                                }.takeIf { it >= 0 }?.plus(1) ?: 0
+                            },
                         ),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
@@ -154,7 +162,11 @@ fun ScanScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "已完成 ${progress.completed} / ${progress.total} · 通过 ${progress.passed}",
+                        text = if (completed) {
+                            "本轮已结束 · 通过 ${progress.passed}"
+                        } else {
+                            "当前阶段 ${progress.completed} / ${progress.total} · 通过 ${progress.passed}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.text2,
                     )
@@ -194,17 +206,13 @@ fun ScanScreen(
 
         MikasaCard {
             SectionTitle("扫描阶段", "由共享核心顺序驱动")
-            ScanStages.forEach { stage ->
-                ScanStageRow(stage = stage, currentPhase = progress.phase)
+            ScanStages.forEachIndexed { index, stage ->
+                ScanStageRow(
+                    stage = stage,
+                    stageIndex = index,
+                    currentPhase = processedStagePhase(progress.phase, completed),
+                )
             }
-        }
-
-        MikasaCard {
-            SectionTitle("地区进度", "未开始时保持空状态")
-            EmptyState(
-                title = "暂无地区进度",
-                detail = "开始扫描后显示各地区 TCP、HTTPS、colo 与测速阶段",
-            )
         }
 
         MikasaCard {
@@ -214,10 +222,11 @@ fun ScanScreen(
                     text = "暂停",
                     icon = Icons.Outlined.Pause,
                     modifier = Modifier.weight(1f),
+                    enabled = progress.isRunning && !progress.isPaused,
                     onClick = {
                         scope.launch {
-                            onMessage(bridge.pauseScan().displayMessage() ?: "已请求暂停")
-                            ScanForegroundService.pause(context)
+                            val result = bridge.pauseScan()
+                            onMessage(result.displayMessage() ?: "已请求暂停")
                         }
                     },
                 )
@@ -225,10 +234,11 @@ fun ScanScreen(
                     text = "继续",
                     icon = Icons.Outlined.PlayArrow,
                     modifier = Modifier.weight(1f),
+                    enabled = progress.isRunning && progress.isPaused,
                     onClick = {
                         scope.launch {
-                            onMessage(bridge.resumeScan().displayMessage() ?: "已请求继续")
-                            ScanForegroundService.resume(context)
+                            val result = bridge.resumeScan()
+                            onMessage(result.displayMessage() ?: "已请求继续")
                         }
                     },
                 )
@@ -237,28 +247,51 @@ fun ScanScreen(
                     icon = Icons.Outlined.Stop,
                     modifier = Modifier.weight(1f),
                     danger = true,
+                    enabled = progress.isRunning,
                     onClick = {
                         scope.launch {
-                            onMessage(bridge.cancelScan().displayMessage() ?: "已请求取消")
-                            ScanForegroundService.cancel(context)
+                            val result = bridge.cancelScan()
+                            onMessage(result.displayMessage() ?: "已请求取消")
                         }
                     },
                 )
             }
-            InlineInfo("Service 只承载 Android 前台生命周期与通知，扫描循环不在 Service 内执行。")
+            InlineInfo("前台 Service 仅承载通知与进程保活，控制操作统一由共享核心处理。")
         }
 
         MikasaCard {
             SectionTitle("错误与日志", "真实输出")
-            ConsolePanel(
-                lines = logs.takeLast(40).map { entry ->
-                    "${formatTime(entry.timestampEpochMs)} ${entry.level} ${entry.message}"
-                },
+            ScanLogPanel(
+                entries = logs,
                 emptyTitle = "暂无日志",
-                emptyDetail = "核心接入后显示阶段日志与错误信息",
-                height = 176,
+                emptyDetail = "开始扫描后实时显示阶段日志与错误信息",
+                height = 300,
             )
         }
+    }
+}
+
+private fun normalizedStagePhase(phase: ScanPhase): ScanPhase = when (phase) {
+    ScanPhase.COLO_DETECT, ScanPhase.LATENCY_PROBE -> ScanPhase.HTTPS_PROBE
+    else -> phase
+}
+
+private fun processedStagePhase(phase: ScanPhase, completed: Boolean): ScanPhase =
+    if (completed) ScanPhase.COMPLETED else normalizedStagePhase(phase)
+
+private fun phaseLabel(phase: ScanPhase, completed: Boolean): String {
+    if (completed) return "已完成"
+    return when (normalizedStagePhase(phase)) {
+        ScanPhase.IDLE -> "等待开始"
+        ScanPhase.TCP_PROBE -> "TCP 探测"
+        ScanPhase.HTTPS_PROBE -> "HTTPS / colo / 真连接延迟"
+        ScanPhase.DOWNLOAD_PROBE -> "下载测速"
+        ScanPhase.STABILITY_PROBE -> "稳定性复测"
+        ScanPhase.FINALIZE -> "评分排序"
+        ScanPhase.COMPLETED -> "已完成"
+        ScanPhase.FAILED -> "扫描失败"
+        ScanPhase.CANCELLED -> "已取消"
+        else -> phase.name
     }
 }
 
@@ -295,12 +328,20 @@ private fun ScanCounter(
 @Composable
 private fun ScanStageRow(
     stage: ScanStage,
+    stageIndex: Int,
     currentPhase: ScanPhase,
 ) {
     val palette = Mikasa.palette
-    val active = currentPhase == stage.phase
-    val complete = currentPhase.ordinal > stage.phase.ordinal &&
-        currentPhase != ScanPhase.FAILED
+    val activeIndex = ScanStages.indexOfFirst { it.phase == currentPhase }
+    val active = activeIndex == stageIndex
+    val complete = when {
+        currentPhase == ScanPhase.COMPLETED -> true
+        currentPhase == ScanPhase.IDLE ||
+            currentPhase == ScanPhase.FAILED ||
+            currentPhase == ScanPhase.CANCELLED -> false
+        activeIndex >= 0 -> activeIndex > stageIndex
+        else -> false
+    }
     val tone = when {
         active -> palette.blueBright
         complete -> palette.green
@@ -370,6 +411,3 @@ private fun ScanStageRow(
         )
     }
 }
-
-private fun formatTime(epochMs: Long): String =
-    SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(epochMs))

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.mikasa.optimizer.core.AppSettings
 import com.mikasa.optimizer.core.AndroidUpdateManager
 import com.mikasa.optimizer.core.AndroidUpdateState
+import com.mikasa.optimizer.core.BridgeResult
 import com.mikasa.optimizer.core.MikasaEngineBridge
 import com.mikasa.optimizer.core.displayMessage
 import com.mikasa.optimizer.security.CredentialKeys
@@ -65,6 +66,10 @@ fun SettingsScreen(
     val palette = Mikasa.palette
     val scope = rememberCoroutineScope()
     var settings by remember { mutableStateOf(AppSettings()) }
+    var settingsLoading by remember { mutableStateOf(true) }
+    var settingsLoadError by remember { mutableStateOf<String?>(null) }
+    var savingSettings by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
     var githubToken by remember { mutableStateOf("") }
     var fofaKey by remember { mutableStateOf("") }
     var censysKey by remember { mutableStateOf("") }
@@ -98,6 +103,24 @@ fun SettingsScreen(
         fofaKey = secureStore.get(CredentialKeys.FOFA_API_KEY).orEmpty()
         censysKey = secureStore.get(CredentialKeys.CENSYS_API_KEY).orEmpty()
     }
+
+    LaunchedEffect(bridge) {
+        settingsLoading = true
+        settingsLoadError = null
+        val result = runCatching { bridge.loadSettings() }.getOrElse { error ->
+            BridgeResult.Failure(
+                code = "SETTINGS_LOAD_FAILED",
+                message = error.message?.takeIf { it.isNotBlank() } ?: "设置读取失败",
+            )
+        }
+        when (result) {
+            is BridgeResult.Success -> settings = result.value
+            is BridgeResult.Failure -> settingsLoadError = result.displayMessage()
+            is BridgeResult.Unavailable -> settingsLoadError = result.message
+        }
+        settingsLoading = false
+    }
+    val settingsEditable = !settingsLoading && settingsLoadError == null
 
     ScreenColumn {
         ScreenHeader(
@@ -251,30 +274,39 @@ fun SettingsScreen(
         }
 
         MikasaCard {
-            SectionTitle("网络配置", "由共享核心读取")
+            SectionTitle("网络配置", "核心设置与 Android 本地选项")
+            if (settingsLoading) {
+                InlineInfo("正在读取已保存设置…")
+            } else if (settingsLoadError != null) {
+                InlineInfo("读取设置失败：$settingsLoadError。为避免用默认值覆盖已有配置，已禁用编辑与保存，请退出本页后重试。")
+            }
             WinTextField(
                 value = settings.networkProfile,
                 onValueChange = { settings = settings.copy(networkProfile = it) },
                 label = "网络档案",
                 singleLine = true,
+                enabled = settingsEditable,
             )
             WinTextField(
                 value = settings.proxyMode,
                 onValueChange = { settings = settings.copy(proxyMode = it) },
                 label = "代理检测",
                 singleLine = true,
+                enabled = settingsEditable,
             )
             SettingSwitch(
                 title = "IPv4",
                 detail = "启用 IPv4 候选地址",
                 checked = settings.ipv4Enabled,
                 onCheckedChange = { settings = settings.copy(ipv4Enabled = it) },
+                enabled = settingsEditable,
             )
             SettingSwitch(
                 title = "IPv6",
                 detail = "启用 IPv6 候选地址",
                 checked = settings.ipv6Enabled,
                 onCheckedChange = { settings = settings.copy(ipv6Enabled = it) },
+                enabled = settingsEditable,
             )
         }
 
@@ -286,26 +318,30 @@ fun SettingsScreen(
                     value = settings.concurrency,
                     onValueChange = { settings = settings.copy(concurrency = it) },
                     modifier = Modifier.weight(1f),
+                    enabled = settingsEditable,
                 )
                 IntField(
                     label = "每地区前 N",
                     value = settings.perRegionTop,
                     onValueChange = { settings = settings.copy(perRegionTop = it) },
                     modifier = Modifier.weight(1f),
+                    enabled = settingsEditable,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IntField(
-                    label = "延迟上限 ms",
+                    label = "真连接延迟上限 ms",
                     value = settings.latencyLimitMs,
                     onValueChange = { settings = settings.copy(latencyLimitMs = it) },
                     modifier = Modifier.weight(1f),
+                    enabled = settingsEditable,
                 )
                 IntField(
-                    label = "下载测速秒数",
+                    label = "下载测速秒数（2-60）",
                     value = settings.downloadSeconds,
                     onValueChange = { settings = settings.copy(downloadSeconds = it) },
                     modifier = Modifier.weight(1f),
+                    enabled = settingsEditable,
                 )
             }
             IntField(
@@ -313,24 +349,36 @@ fun SettingsScreen(
                 value = settings.scanBudget,
                 onValueChange = { settings = settings.copy(scanBudget = it) },
                 modifier = Modifier.fillMaxWidth(),
+                enabled = settingsEditable,
             )
             IntField(
-                label = "下载并发（1 = 单连接精准）",
+                label = "下载并发（1-32，1 = 单连接精准）",
                 value = settings.downloadConcurrency,
                 onValueChange = { settings = settings.copy(downloadConcurrency = it) },
                 modifier = Modifier.fillMaxWidth(),
+                enabled = settingsEditable,
             )
-            IntField(
-                label = "稳定性复测轮次（0 = 关闭）",
-                value = settings.stabilityRounds,
-                onValueChange = { settings = settings.copy(stabilityRounds = it.coerceIn(0, 5)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            InlineInfo("保存时由核心校验，Android 不自行改写排序或评分。")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IntField(
+                    label = "真连接延迟轮数（1-10）",
+                    value = settings.latencyRounds,
+                    onValueChange = { settings = settings.copy(latencyRounds = it) },
+                    modifier = Modifier.weight(1f),
+                    enabled = settingsEditable,
+                )
+                IntField(
+                    label = "稳定性复测轮次（0=关闭）",
+                    value = settings.stabilityRounds,
+                    onValueChange = { settings = settings.copy(stabilityRounds = it) },
+                    modifier = Modifier.weight(1f),
+                    enabled = settingsEditable,
+                )
+            }
+            InlineInfo("延迟参考 v2rayN RealPing：固定候选 IP 与正确 SNI，执行真实 HTTPS GET、复用节点连接并受节点级总超时约束。并发 1-512、每地区 1-500、下载时长 2-60 秒、延迟轮数 1-10、稳定性 0-5；保存时由共享核心统一校验。")
         }
 
         MikasaCard {
-            SectionTitle("数据源", "在 IP 来源页管理")
+            SectionTitle("数据源", "在 IP 来源页查看状态")
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 listOf("官方 IP 段", "CM", "FOFA", "GitHub", "Censys", "自定义").chunked(3).forEach { row ->
                     Row(
@@ -359,7 +407,10 @@ fun SettingsScreen(
                     }
                 }
             }
-            InlineInfo("来源启停、刷新和候选统计由共享核心统一提供。")
+            InlineInfo(
+                "官方 IP 段、CM 与 GitHub 社区源由 Android 适配器拉取后交给共享核心解析、合并与计数；" +
+                    "FOFA、Censys 与自定义来源目前在 Android 端仅保留配置入口，候选统计均来自共享核心。",
+            )
         }
 
         MikasaCard {
@@ -401,16 +452,39 @@ fun SettingsScreen(
         }
 
         WinPrimaryButton(
-            text = "保存设置",
+            text = if (savingSettings) "保存中…" else "保存设置",
             modifier = Modifier.fillMaxWidth(),
+            enabled = settingsEditable && !savingSettings,
             onClick = {
+                savingSettings = true
+                saveError = null
                 scope.launch {
-                    val result = bridge.saveSettings(settings)
-                    onMessage(result.displayMessage() ?: "设置已保存")
+                    val result = runCatching { bridge.saveSettings(settings) }.getOrElse { error ->
+                        BridgeResult.Failure(
+                            code = "SETTINGS_SAVE_FAILED",
+                            message = error.message ?: "设置保存失败",
+                        )
+                    }
+                    when (result) {
+                        is BridgeResult.Success -> {
+                            settings = result.value
+                            saveError = null
+                            onMessage("设置已保存")
+                        }
+                        else -> {
+                            val detail = result.displayMessage() ?: "设置保存失败"
+                            saveError = detail
+                            onMessage(detail)
+                        }
+                    }
+                    savingSettings = false
                 }
             },
         )
-        InlineInfo("核心未接入时，保存业务设置会明确返回不可用，不会伪造成功。")
+        if (saveError != null) {
+            InlineInfo("保存失败：$saveError")
+        }
+        InlineInfo("保存前会由共享核心统一校验；校验失败时保留核心返回的真实原因，不会写入默认值。")
     }
 }
 
@@ -420,6 +494,7 @@ private fun SettingSwitch(
     detail: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     val palette = Mikasa.palette
     Row(
@@ -443,7 +518,7 @@ private fun SettingSwitch(
                 color = palette.text2,
             )
         }
-        WinSwitch(checked = checked, onCheckedChange = onCheckedChange)
+        WinSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 
@@ -453,6 +528,7 @@ private fun IntField(
     value: Int,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     WinTextField(
         modifier = modifier,
@@ -462,6 +538,7 @@ private fun IntField(
         },
         label = label,
         singleLine = true,
+        enabled = enabled,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
     )
 }

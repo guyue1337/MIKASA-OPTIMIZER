@@ -26,6 +26,9 @@ const message = useMessage()
 const busy = ref(false)
 const form = reactive<AppSettings>({ ...state.settings })
 const scanLocking = computed(() => isScanActive())
+const settingsFingerprint = (value: AppSettings) =>
+  JSON.stringify(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
+const dirty = computed(() => settingsFingerprint(form) !== settingsFingerprint(state.settings))
 
 const probes = ref<SpeedSourceProbe[]>([])
 const probing = ref(false)
@@ -39,6 +42,19 @@ const downloadTopOptions = [
   { label: '前 100 个', value: 100 },
   { label: '全部', value: 0 },
 ]
+const downloadTopSelectOptions = computed(() => {
+  const current = Number(form.downloadTopPerRegion)
+  if (
+    current === 0 ||
+    !Number.isFinite(current) ||
+    current < 0 ||
+    current > 2000 ||
+    downloadTopOptions.some((option) => option.value === current)
+  ) {
+    return downloadTopOptions
+  }
+  return [...downloadTopOptions, { label: `前 ${current} 个`, value: current }].sort((a, b) => a.value - b.value)
+})
 const uiScaleOptions = [
   { label: '自动（推荐）', value: 'auto' },
   { label: '100%', value: '1' },
@@ -97,7 +113,8 @@ const lastCheckedText = computed(() => {
 async function runUpdateCheck() {
   try {
     const info = await checkForUpdates()
-    if (info?.hasUpdate) message.success(`发现新版本 v${info.latestVersion}`)
+    if (!info) return
+    if (info.hasUpdate) message.success(`发现新版本 v${info.latestVersion}`)
     else message.success('当前已是最新版本')
   } catch (error) {
     message.error(String(error))
@@ -152,8 +169,12 @@ async function save() {
   }
   busy.value = true
   const shouldCheckUpdates = form.autoCheckUpdates && !state.settings.autoCheckUpdates
+  const submitted = { ...form }
   try {
-    const saved = await api.saveSettings({ ...form })
+    const saved = await api.saveSettings(submitted)
+    if (settingsFingerprint(form) === settingsFingerprint(submitted)) {
+      Object.assign(form, saved)
+    }
     Object.assign(state.settings, saved)
     await refreshDashboard()
     if (shouldCheckUpdates) void checkForUpdates({ silent: true })
@@ -180,9 +201,10 @@ async function openData() {
     <header class="page-header">
       <div>
         <h2>设置</h2>
-        <p>普通设置与高级参数全部可修改，修改后立即应用于下一次扫描。</p>
+        <p>普通设置与高级参数可在此修改；点击「保存设置」后才会写入本地数据库，并用于下一次扫描。</p>
       </div>
       <div class="header-actions">
+        <span class="save-state" :class="{ dirty }">{{ dirty ? '有未保存更改' : '已保存' }}</span>
         <button class="btn-ghost" @click="reset"><RotateCcw :size="14" />恢复</button>
         <button class="btn-primary" :disabled="busy || scanLocking" @click="save"><Save :size="14" />保存设置</button>
       </div>
@@ -201,15 +223,15 @@ async function openData() {
           <label>默认端口<input v-model.number="form.defaultPort" type="number" min="1" max="65535" /></label>
           <label>并发数量<input v-model.number="form.concurrency" type="number" min="1" max="512" /></label>
           <label>每地区保留数量<input v-model.number="form.perRegionTop" type="number" min="1" max="500" /></label>
-          <label title="每个地区只把 TCP 延迟最快的前 N 个候选送进下载测速；全部 = 不限制，速度会慢一些">每地区测速数量
-            <AppSelect v-model.number="form.downloadTopPerRegion" :options="downloadTopOptions" aria-label="每地区测速数量" />
+          <label title="每个地区只把真连接延迟最快的前 N 个候选送进下载测速；全部 = 不限制，速度会慢一些">每地区测速数量
+            <AppSelect v-model.number="form.downloadTopPerRegion" :options="downloadTopSelectOptions" aria-label="每地区测速数量" />
           </label>
           <label title="自动会根据窗口大小和系统 DPI 缩放；2K / 4K 屏幕建议保持自动，保存后立即生效">界面缩放
             <AppSelect v-model="form.uiScale" :options="uiScaleOptions" aria-label="界面缩放" />
           </label>
-          <label>TCP 延迟上限（ms）<input v-model.number="form.latencyLimitMs" type="number" min="1" /></label>
-          <label>下载速度下限（MB/s）<input v-model.number="form.speedLimitMbS" type="number" step="0.1" min="0" /></label>
-          <label>下载测试时长（秒）<input v-model.number="form.downloadSeconds" type="number" min="2" max="120" /></label>
+          <label>真连接延迟上限（ms）<input v-model.number="form.latencyLimitMs" type="number" min="1" /></label>
+          <label>下载速度下限（MB/s）<input v-model.number="form.speedLimitMbS" type="number" step="0.1" min="0.1" /></label>
+          <label title="真实下载测速时长，范围 2-60 秒">下载测试时长（秒，2-60）<input v-model.number="form.downloadSeconds" type="number" min="2" max="60" /></label>
           <label>最低有效数据量（MB）<input :value="Math.round(form.minDownloadBytes / 1024 / 1024)" type="number" min="1" @input="form.minDownloadBytes = Number(($event.target as HTMLInputElement).value) * 1024 * 1024" /></label>
           <label title="按历史真实成绩、地区配额和新节点探索机会综合选出，不按导入顺序截断">深度测试候选数<input v-model.number="form.maxCandidates" type="number" min="50" max="100000" /></label>
         </div>
@@ -223,10 +245,10 @@ async function openData() {
       <section class="glass-card settings-card">
         <div class="panel-head"><Timer :size="16" /><span>测速参数</span></div>
         <div class="field-grid">
-          <label>TCP 超时（ms）<input v-model.number="form.tcpTimeoutMs" type="number" min="100" /></label>
-          <label>HTTPS 超时（ms）<input v-model.number="form.httpsTimeoutMs" type="number" min="100" /></label>
-          <label>TCP 延迟测试轮数<input v-model.number="form.latencyRounds" type="number" min="1" max="10" /></label>
-          <label title="对通过下载测速的 IP 追加短期复测，计算稳定性百分比。0 = 关闭；轮数越多越慢，稳定性只展示参考，不影响是否导出">稳定性复测轮数（0=关闭）<input v-model.number="form.stabilityRounds" type="number" min="0" max="5" /></label>
+          <label>TCP 超时（ms）<input v-model.number="form.tcpTimeoutMs" type="number" min="100" max="60000" /></label>
+          <label title="RealPing 整个节点测试的总预算（ms），包含首轮 colo 校验样本与轮间 100ms 间隔">RealPing 总超时（ms）<input v-model.number="form.httpsTimeoutMs" type="number" min="100" max="60000" /></label>
+          <label title="参考 v2rayN RealPing：每轮固定候选 IP 与正确 SNI，执行真实 HTTPS GET 并读取完整响应，统计平均延迟、抖动与丢包">真连接延迟测试轮数<input v-model.number="form.latencyRounds" type="number" min="1" max="10" /></label>
+          <label title="对通过下载测速的 IP 追加多轮 HTTPS 真连接请求，按成功率计算稳定性百分比。0 = 关闭；每轮执行 2 次真实请求；稳定性只展示参考，不影响是否导出">真连接稳定性复测轮数（0=关闭）<input v-model.number="form.stabilityRounds" type="number" min="0" max="5" /></label>
           <label title="同时下载测速的 IP 数量。1 = 单连接精准测速，最接近 v2rayN / CFData 的显示；数值越大扫描越快，但多个 IP 会分摊本机出口带宽">下载测速并发（1 = 精准）<input v-model.number="form.downloadThreads" type="number" min="1" max="32" /></label>
           <label>订阅刷新间隔（分钟）<input v-model.number="form.sourceRefreshMinutes" type="number" min="5" /></label>
           <label>日志等级
@@ -345,7 +367,7 @@ async function openData() {
     </div>
 
     <div class="settings-footer">
-      <span><Bell :size="12" />设置变化会实时保存到本地 SQLite，不会上传或写入日志。</span>
+      <span><Bell :size="12" />设置仅在点击「保存设置」后写入本地 SQLite，不会上传或写入日志。</span>
       <span><Gauge :size="12" />真实测速模式：所有阈值仅用于筛选，不会伪造速度。</span>
     </div>
   </div>
@@ -368,7 +390,10 @@ async function openData() {
 
 .settings-lock span { flex: 1; }
 .unit-note { margin: 0; color: var(--text-3, #7a89a5); font-size: 11px; line-height: 1.6; }
-.header-actions { display: flex; gap: 8px; }
+.header-actions { display: flex; align-items: center; gap: 8px; }
+.save-state { display: inline-flex; align-items: center; gap: 5px; color: #627393; font-size: 11.5px; white-space: nowrap; }
+.save-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.save-state.dirty { color: #e6b56b; }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-width: 0; }
 .settings-grid > * { min-width: 0; }
 .settings-card { padding: 17px; display: flex; flex-direction: column; gap: 11px; }

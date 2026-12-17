@@ -104,6 +104,82 @@ impl Default for AppSettings {
     }
 }
 
+/// 统一归一化可编辑的设置文本字段，确保双端保存后的值一致。
+pub fn normalize_settings(settings: &mut AppSettings) {
+    settings.ui_scale = settings.ui_scale.trim().to_lowercase();
+    settings.download_url = settings.download_url.trim().to_string();
+    settings.backup_download_url = settings.backup_download_url.trim().to_string();
+}
+
+fn validate_https_url(field: &str, value: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(value).map_err(|_| format!("{field}格式无效"))?;
+    if parsed.scheme() != "https" {
+        return Err(format!("{field}必须使用 HTTPS"));
+    }
+    if parsed.host_str().map(str::is_empty).unwrap_or(true) {
+        return Err(format!("{field}缺少主机名"));
+    }
+    Ok(())
+}
+
+/// Tauri 与 UniFFI 共用的设置校验，避免 Android 出现“保存成功、扫描失败”。
+pub fn validate_settings(settings: &AppSettings) -> Result<(), String> {
+    if settings.default_port == 0 {
+        return Err("默认端口必须在 1-65535 之间".to_string());
+    }
+    if settings.concurrency == 0 || settings.concurrency > 512 {
+        return Err("并发数量必须在 1-512 之间".to_string());
+    }
+    if settings.per_region_top == 0 || settings.per_region_top > 500 {
+        return Err("每地区保留数量必须在 1-500 之间".to_string());
+    }
+    if settings.download_top_per_region > 2000 {
+        return Err("每地区测速数量不能超过 2000（0 表示全部）".to_string());
+    }
+    if settings.download_threads == 0 || settings.download_threads > 32 {
+        return Err("下载测速并发必须在 1-32 之间".to_string());
+    }
+    if settings.download_seconds < 2 || settings.download_seconds > 60 {
+        return Err("下载测速时长必须在 2-60 秒之间".to_string());
+    }
+    if settings.min_download_bytes < 65536 {
+        return Err("最低有效下载数据量不能低于 65536 字节".to_string());
+    }
+    if !settings.latency_limit_ms.is_finite() || settings.latency_limit_ms <= 0.0 {
+        return Err("延迟上限必须为大于 0 的有限数值".to_string());
+    }
+    if !settings.speed_limit_mb_s.is_finite() || settings.speed_limit_mb_s <= 0.0 {
+        return Err("速度下限必须为大于 0 的有限数值".to_string());
+    }
+    if settings.tcp_timeout_ms < 100 || settings.tcp_timeout_ms > 60_000 {
+        return Err("TCP 超时必须在 100-60000 ms 之间".to_string());
+    }
+    if settings.https_timeout_ms < 100 || settings.https_timeout_ms > 60_000 {
+        return Err("HTTPS / RealPing 总超时必须在 100-60000 ms 之间".to_string());
+    }
+    if settings.latency_rounds == 0 || settings.latency_rounds > 10 {
+        return Err("延迟测试轮数必须在 1-10 之间".to_string());
+    }
+    if settings.stability_rounds > 5 {
+        return Err("稳定性复测轮数必须在 0-5 之间".to_string());
+    }
+    let ui_scale = settings.ui_scale.trim().to_lowercase();
+    if ui_scale != "auto"
+        && !ui_scale
+            .parse::<f64>()
+            .map(|value| value.is_finite() && (0.75..=2.5).contains(&value))
+            .unwrap_or(false)
+    {
+        return Err("界面缩放必须为自动或 75%-250%".to_string());
+    }
+    validate_https_url("主测速地址", settings.download_url.trim())?;
+    let backup = settings.backup_download_url.trim();
+    if !backup.is_empty() {
+        validate_https_url("备用测速地址", backup)?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkInfo {
@@ -442,5 +518,87 @@ mod tests {
         assert!(options.include_city);
         assert!(!options.include_colo);
         assert!(!options.include_source);
+    }
+
+    #[test]
+    fn default_settings_pass_shared_validation() {
+        assert!(validate_settings(&AppSettings::default()).is_ok());
+    }
+
+    #[test]
+    fn shared_settings_validation_rejects_out_of_range_values() {
+        let cases: Vec<Box<dyn Fn(&mut AppSettings)>> = vec![
+            Box::new(|settings| settings.default_port = 0),
+            Box::new(|settings| settings.concurrency = 0),
+            Box::new(|settings| settings.concurrency = 513),
+            Box::new(|settings| settings.per_region_top = 0),
+            Box::new(|settings| settings.per_region_top = 501),
+            Box::new(|settings| settings.download_top_per_region = 2001),
+            Box::new(|settings| settings.download_threads = 0),
+            Box::new(|settings| settings.download_threads = 33),
+            Box::new(|settings| settings.download_seconds = 1),
+            Box::new(|settings| settings.download_seconds = 61),
+            Box::new(|settings| settings.min_download_bytes = 65535),
+            Box::new(|settings| settings.latency_limit_ms = 0.0),
+            Box::new(|settings| settings.latency_limit_ms = f64::NAN),
+            Box::new(|settings| settings.speed_limit_mb_s = f64::INFINITY),
+            Box::new(|settings| settings.tcp_timeout_ms = 99),
+            Box::new(|settings| settings.tcp_timeout_ms = 60_001),
+            Box::new(|settings| settings.https_timeout_ms = 99),
+            Box::new(|settings| settings.https_timeout_ms = 60_001),
+            Box::new(|settings| settings.latency_rounds = 0),
+            Box::new(|settings| settings.latency_rounds = 11),
+            Box::new(|settings| settings.stability_rounds = 6),
+            Box::new(|settings| settings.ui_scale = "2.6".to_string()),
+            Box::new(|settings| settings.ui_scale = "nan".to_string()),
+        ];
+        for mutate in cases {
+            let mut settings = AppSettings::default();
+            mutate(&mut settings);
+            assert!(
+                validate_settings(&settings).is_err(),
+                "invalid settings unexpectedly passed: {:?}",
+                settings
+            );
+        }
+    }
+
+    #[test]
+    fn shared_settings_validation_enforces_https_urls() {
+        let mut settings = AppSettings::default();
+        settings.download_url = "http://speed.cloudflare.com/__down".to_string();
+        assert!(validate_settings(&settings)
+            .unwrap_err()
+            .contains("HTTPS"));
+
+        settings.download_url = "  https://speed.cloudflare.com/__down  ".to_string();
+        settings.backup_download_url = "  ".to_string();
+        normalize_settings(&mut settings);
+        assert_eq!(settings.download_url, "https://speed.cloudflare.com/__down");
+        assert!(settings.backup_download_url.is_empty());
+        assert!(validate_settings(&settings).is_ok());
+
+        settings.backup_download_url = "ftp://example.com/file".to_string();
+        assert!(validate_settings(&settings).is_err());
+        settings.backup_download_url = "https://".to_string();
+        assert!(validate_settings(&settings).is_err());
+    }
+
+    #[test]
+    fn boundary_values_are_accepted() {
+        let mut settings = AppSettings::default();
+        settings.concurrency = 1;
+        settings.per_region_top = 500;
+        settings.download_top_per_region = 0;
+        settings.download_threads = 32;
+        settings.download_seconds = 60;
+        settings.min_download_bytes = 65536;
+        settings.tcp_timeout_ms = 100;
+        settings.https_timeout_ms = 60_000;
+        settings.latency_rounds = 10;
+        settings.stability_rounds = 0;
+        settings.ui_scale = "2.5".to_string();
+        settings.backup_download_url.clear();
+        assert!(validate_settings(&settings).is_ok());
     }
 }

@@ -70,5 +70,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "APK signature verification failed with exit code $LASTEXITCODE."
 }
 
+& $zipalign -c 4 $output
+if ($LASTEXITCODE -ne 0) {
+    throw "APK zipalign verification failed with exit code $LASTEXITCODE."
+}
+
 Write-Output "Signed APK: $output"
 Write-Output "SIZE: $([math]::Round((Get-Item -LiteralPath $output).Length / 1MB, 2)) MiB"
+Write-Output "After the Windows assets are rebuilt, generate the final manifest with:"
+Write-Output "  powershell -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'write-release-checksums.ps1')`" -OutputDir `"$outDir`" -Version $Version"

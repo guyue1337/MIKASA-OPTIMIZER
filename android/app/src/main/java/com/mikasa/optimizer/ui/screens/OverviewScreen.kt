@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CloudUpload
@@ -46,25 +47,31 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mikasa.optimizer.core.BridgeResult
+import com.mikasa.optimizer.core.HistoryRecord
 import com.mikasa.optimizer.core.MikasaEngineBridge
 import com.mikasa.optimizer.core.NetworkInfo
+import com.mikasa.optimizer.core.ResultFilter
 import com.mikasa.optimizer.core.ScanLogEntry
+import com.mikasa.optimizer.core.ScanPhase
 import com.mikasa.optimizer.core.ScanProgress
 import com.mikasa.optimizer.core.ScanRequest
+import com.mikasa.optimizer.core.ScanResultItem
 import com.mikasa.optimizer.core.displayMessage
 import com.mikasa.optimizer.service.ScanForegroundService
 import com.mikasa.optimizer.ui.components.BrandBanner
-import com.mikasa.optimizer.ui.components.ConsolePanel
 import com.mikasa.optimizer.ui.components.EmptyChart
 import com.mikasa.optimizer.ui.components.InlineInfo
 import com.mikasa.optimizer.ui.components.MetricCard
 import com.mikasa.optimizer.ui.components.MetricGrid
 import com.mikasa.optimizer.ui.components.MikasaCard
+import com.mikasa.optimizer.ui.components.ScanLogPanel
 import com.mikasa.optimizer.ui.components.ScreenColumn
 import com.mikasa.optimizer.ui.components.ScreenHeader
 import com.mikasa.optimizer.ui.components.SectionTitle
@@ -78,9 +85,6 @@ import com.mikasa.optimizer.ui.components.WinTextField
 import com.mikasa.optimizer.ui.navigation.AppDestination
 import com.mikasa.optimizer.ui.theme.Mikasa
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private data class RegionOption(
     val code: String,
@@ -122,6 +126,10 @@ fun OverviewScreen(
     val progress: ScanProgress by bridge.observeScanProgress()
         .collectAsState(initial = ScanProgress())
     var logs by remember { mutableStateOf<List<ScanLogEntry>>(emptyList()) }
+    var snapshotResults by remember { mutableStateOf<List<ScanResultItem>>(emptyList()) }
+    var latestHistory by remember { mutableStateOf<HistoryRecord?>(null) }
+    var snapshotError by remember { mutableStateOf<String?>(null) }
+    var startingScan by remember { mutableStateOf(false) }
 
     fun refreshNetwork(force: Boolean) {
         if (networkLoading) return
@@ -176,25 +184,60 @@ fun OverviewScreen(
         }
     }
 
+    LaunchedEffect(bridge, progress.phase, progress.isRunning) {
+        if (progress.isRunning) return@LaunchedEffect
+        var error: String? = null
+        when (val result = bridge.getResults(ResultFilter())) {
+            is BridgeResult.Success -> snapshotResults = result.value
+            is BridgeResult.Failure -> error = result.displayMessage()
+            is BridgeResult.Unavailable -> error = result.message
+        }
+        when (val result = bridge.getHistory(limit = 1)) {
+            is BridgeResult.Success -> latestHistory = result.value.firstOrNull()
+            is BridgeResult.Failure -> if (error == null) error = result.displayMessage()
+            is BridgeResult.Unavailable -> if (error == null) error = result.message
+        }
+        snapshotError = error
+    }
+
     fun beginScan() {
+        if (progress.isRunning || startingScan) return
+        if (selectedRegions.isEmpty()) {
+            onMessage("请至少选择一个目标地区")
+            return
+        }
+        startingScan = true
         scope.launch {
-            val request = ScanRequest(
-                regions = selectedRegions.toList(),
-                port = port.toIntOrNull() ?: 443,
-                concurrency = concurrency.toIntOrNull() ?: 64,
-                perRegionTop = perRegionTop.toIntOrNull() ?: 30,
-                latencyLimitMs = latencyLimit.toIntOrNull() ?: 1500,
-                downloadSeconds = downloadSeconds.toIntOrNull() ?: 10,
-                downloadConcurrency = downloadConcurrency.toIntOrNull() ?: 4,
-            )
-            when (val result = bridge.startScan(request)) {
-                is BridgeResult.Success -> {
-                    ScanForegroundService.start(context)
-                    onMessage("扫描任务已提交，可在扫描任务页查看实时进度")
+            try {
+                val request = ScanRequest(
+                    regions = selectedRegions.toList(),
+                    port = port.toIntOrNull() ?: 443,
+                    concurrency = concurrency.toIntOrNull() ?: 64,
+                    perRegionTop = perRegionTop.toIntOrNull() ?: 20,
+                    latencyLimitMs = latencyLimit.toIntOrNull() ?: 1500,
+                    downloadSeconds = downloadSeconds.toIntOrNull() ?: 10,
+                    downloadConcurrency = downloadConcurrency.toIntOrNull() ?: 4,
+                    smartSupplement = smartSupplement,
+                )
+                when (val result = bridge.startScan(request)) {
+                    is BridgeResult.Success -> {
+                        ScanForegroundService.start(context)
+                        onMessage("扫描任务已提交，可在扫描任务页查看实时进度")
+                    }
+                    else -> onMessage(result.displayMessage() ?: "无法启动扫描")
                 }
-                else -> onMessage(result.displayMessage() ?: "无法启动扫描")
+            } finally {
+                startingScan = false
             }
         }
+    }
+
+    val totals = summarizeOverviewResults(snapshotResults, latestHistory)
+    val regionSummaries = aggregateOverviewRegions(snapshotResults)
+    val percent = when {
+        progress.phase == ScanPhase.COMPLETED -> 100
+        progress.total > 0 -> (progress.completed * 100 / progress.total).coerceIn(0, 100)
+        else -> 0
     }
 
     ScreenColumn {
@@ -298,21 +341,20 @@ fun OverviewScreen(
                 }
             }
             WinPrimaryButton(
-                text = if (progress.isRunning) {
-                    val percent = if (progress.total > 0) {
-                        (progress.completed * 100 / progress.total).coerceIn(0, 100)
-                    } else {
-                        0
-                    }
-                    "优选进行中 · $percent%"
-                } else {
-                    "开始优选"
+                text = when {
+                    startingScan -> "正在启动…"
+                    progress.isPaused -> "优选已暂停 · $percent%"
+                    progress.isRunning -> "优选进行中 · $percent%"
+                    progress.phase == ScanPhase.COMPLETED -> "再次开始优选"
+                    progress.phase == ScanPhase.FAILED ||
+                        progress.phase == ScanPhase.CANCELLED -> "重新开始优选"
+                    else -> "开始优选"
                 },
                 icon = Icons.Outlined.Bolt,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
-                enabled = !progress.isRunning,
+                enabled = !progress.isRunning && !startingScan,
                 onClick = ::beginScan,
             )
             Text(
@@ -395,7 +437,7 @@ fun OverviewScreen(
                     modifier = Modifier.weight(1f),
                 )
                 NumberField(
-                    label = "延迟上限 ms",
+                    label = "真连接延迟上限 ms",
                     value = latencyLimit,
                     onValueChange = { latencyLimit = it },
                     modifier = Modifier.weight(1f),
@@ -453,31 +495,49 @@ fun OverviewScreen(
                     modifier = Modifier.size(14.dp),
                     tint = palette.text3,
                 )
-                InlineInfo("TCP/HTTPS 超时、稳定性轮次与最低下载量沿用核心默认值；下载并发 1 最接近客户端单连接速度。")
+                InlineInfo("延迟按 HTTPS 真连接完整响应计时，并使用节点级总超时预算；TCP 超时、稳定性轮次与最低下载量由设置页配置。")
             }
         }
 
         MikasaCard {
-            SectionTitle("本轮统计", "没有数据时保持空值")
+            SectionTitle(
+                text = "本轮统计",
+                hint = when {
+                    progress.isRunning -> "实时进度 · $percent%"
+                    snapshotError != null -> "结果读取失败"
+                    totals.testedCount != null -> "最近保存结果"
+                    else -> "暂无结果"
+                },
+            )
             MetricGrid(
                 first = {
                     MetricCard(
                         label = "测试 IP 数量",
-                        value = progress.completed.takeIf { progress.isRunning }?.toString() ?: "—",
+                        value = when {
+                            progress.isRunning -> progress.completed.toString()
+                            else -> totals.testedCount?.toString() ?: "—"
+                        },
                         accent = palette.cyan,
                     )
                 },
                 second = {
                     MetricCard(
                         label = "可用 IP 数量",
-                        value = progress.passed.takeIf { progress.isRunning }?.toString() ?: "—",
+                        value = when {
+                            progress.isRunning -> progress.passed.toString()
+                            else -> totals.passedCount?.toString() ?: "—"
+                        },
                         accent = palette.green,
                     )
                 },
                 third = {
                     MetricCard(
                         label = "平均延迟",
-                        value = "—",
+                        value = if (progress.isRunning) {
+                            "—"
+                        } else {
+                            formatOverviewNumber(totals.averageLatencyMs, 1)
+                        },
                         unit = "ms",
                         accent = palette.pink,
                     )
@@ -485,50 +545,112 @@ fun OverviewScreen(
                 fourth = {
                     MetricCard(
                         label = "平均下载",
-                        value = "—",
+                        value = if (progress.isRunning) {
+                            "—"
+                        } else {
+                            formatOverviewNumber(totals.averageDownloadMbS, 2)
+                        },
                         unit = "MB/s",
                         accent = palette.violet,
                     )
                 },
             )
-            SectionTitle("地区数据图表", "完成优选后自动绘制")
+            if (snapshotError != null) {
+                InlineInfo("读取结果统计失败：${snapshotError.orEmpty()}")
+            }
+            SectionTitle(
+                text = "地区数据图表",
+                hint = when {
+                    regionSummaries.isNotEmpty() -> "按正式通过结果聚合 · ${regionSummaries.sumOf { it.ipCount }} 条"
+                    progress.isRunning -> "扫描完成后更新"
+                    else -> "暂无已保存结果"
+                },
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ChartTile("地区平均延迟", Modifier.width(232.dp))
-                ChartTile("地区平均下载", Modifier.width(232.dp))
-                ChartTile("地区 IP 数量", Modifier.width(232.dp))
+                RegionBarTile(
+                    title = "地区平均延迟",
+                    unit = "ms",
+                    rows = regionSummaries,
+                    valueOf = { row -> row.averageLatencyMs },
+                    valueLabel = { value -> formatOverviewNumber(value, 1) },
+                    tone = palette.cyan,
+                    emptyTitle = if (progress.isRunning) "扫描完成后更新" else "暂无优选结果",
+                    emptyDetail = if (progress.isRunning) {
+                        "本轮结束后展示各地区真实延迟"
+                    } else {
+                        "完成一轮优选后按地区聚合展示"
+                    },
+                    modifier = Modifier.width(238.dp),
+                )
+                RegionBarTile(
+                    title = "地区平均下载",
+                    unit = "MB/s",
+                    rows = regionSummaries,
+                    valueOf = { row -> row.averageDownloadMbS },
+                    valueLabel = { value -> formatOverviewNumber(value, 2) },
+                    tone = palette.violet,
+                    emptyTitle = if (progress.isRunning) "扫描完成后更新" else "暂无优选结果",
+                    emptyDetail = if (progress.isRunning) {
+                        "本轮结束后展示各地区真实下载速度"
+                    } else {
+                        "完成一轮优选后按地区聚合展示"
+                    },
+                    modifier = Modifier.width(238.dp),
+                )
+                RegionBarTile(
+                    title = "地区 IP 数量",
+                    unit = "个",
+                    rows = regionSummaries,
+                    valueOf = { row -> row.ipCount.toDouble() },
+                    valueLabel = { value -> value.toInt().toString() },
+                    tone = palette.green,
+                    emptyTitle = if (progress.isRunning) "扫描完成后更新" else "暂无优选结果",
+                    emptyDetail = if (progress.isRunning) {
+                        "本轮结束后展示各地区结果数量"
+                    } else {
+                        "完成一轮优选后按地区聚合展示"
+                    },
+                    modifier = Modifier.width(238.dp),
+                )
             }
         }
 
         MikasaCard {
             SectionTitle(
                 "实时任务日志",
-                if (progress.isRunning) progress.message else "等待任务",
+                when {
+                    progress.isPaused -> "已暂停"
+                    progress.isRunning -> progress.message.ifBlank { "运行中" }
+                    progress.phase == ScanPhase.COMPLETED -> "已完成"
+                    progress.phase == ScanPhase.FAILED -> "失败"
+                    progress.phase == ScanPhase.CANCELLED -> "已取消"
+                    else -> "等待任务"
+                },
             )
             WinProgress(
-                fraction = if (progress.total > 0) {
-                    progress.completed.toFloat() / progress.total
-                } else {
-                    0f
+                fraction = when {
+                    progress.phase == ScanPhase.COMPLETED -> 1f
+                    progress.total > 0 -> progress.completed.toFloat() / progress.total
+                    else -> 0f
                 },
             )
-            ConsolePanel(
-                lines = logs.map { entry ->
-                    "${formatTime(entry.timestampEpochMs)}  ${entry.message}"
-                },
+            ScanLogPanel(
+                entries = logs,
                 emptyTitle = "暂无任务日志",
-                emptyDetail = "扫描执行器接入后，阶段输出会实时显示在这里",
-                height = 164,
+                emptyDetail = "开始优选后实时显示阶段日志与错误信息",
+                height = 260,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 WinGhostButton(
                     text = "暂停",
                     icon = Icons.Outlined.Pause,
                     modifier = Modifier.weight(1f),
+                    enabled = progress.isRunning && !progress.isPaused,
                     onClick = {
                         scope.launch {
                             onMessage(bridge.pauseScan().displayMessage() ?: "已请求暂停")
@@ -539,6 +661,7 @@ fun OverviewScreen(
                     text = "继续",
                     icon = Icons.Outlined.PlayArrow,
                     modifier = Modifier.weight(1f),
+                    enabled = progress.isRunning && progress.isPaused,
                     onClick = {
                         scope.launch {
                             onMessage(bridge.resumeScan().displayMessage() ?: "已请求继续")
@@ -550,6 +673,7 @@ fun OverviewScreen(
                     icon = Icons.Outlined.Stop,
                     modifier = Modifier.weight(1f),
                     danger = true,
+                    enabled = progress.isRunning,
                     onClick = {
                         scope.launch {
                             onMessage(bridge.cancelScan().displayMessage() ?: "已请求取消")
@@ -663,17 +787,109 @@ private fun RegionTile(
 }
 
 @Composable
-private fun ChartTile(title: String, modifier: Modifier = Modifier) {
+private fun RegionBarTile(
+    title: String,
+    unit: String,
+    rows: List<RegionSummary>,
+    valueOf: (RegionSummary) -> Double,
+    valueLabel: (Double) -> String,
+    tone: Color,
+    emptyTitle: String,
+    emptyDetail: String,
+    modifier: Modifier = Modifier,
+) {
+    val palette = Mikasa.palette
+    val maxValue = rows.maxOfOrNull(valueOf)?.takeIf { it > 0.0 } ?: 1.0
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium,
-            color = Mikasa.palette.text1,
-        )
-        EmptyChart()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.text1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = unit,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.text3,
+            )
+        }
+        if (rows.isEmpty()) {
+            EmptyChart(
+                title = emptyTitle,
+                detail = emptyDetail,
+                height = 184,
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(184.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(palette.bg1.copy(alpha = if (palette.isDark) 0.5f else 0.55f))
+                    .border(1.dp, palette.line.copy(alpha = 0.7f), RoundedCornerShape(11.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                rows.forEach { row ->
+                    val value = valueOf(row)
+                    val fraction = (value / maxValue).toFloat().coerceIn(0f, 1f)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = row.label,
+                            modifier = Modifier.width(42.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.text2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(palette.bg0.copy(alpha = 0.72f)),
+                        ) {
+                            if (fraction > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fraction)
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(tone.copy(alpha = 0.88f)),
+                                )
+                            }
+                        }
+                        Text(
+                            text = valueLabel(value),
+                            modifier = Modifier.width(54.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = palette.text1,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -693,6 +909,3 @@ private fun NumberField(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
     )
 }
-
-private fun formatTime(epochMs: Long): String =
-    SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(epochMs))

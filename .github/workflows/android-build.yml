@@ -53,13 +53,13 @@ jobs:
         working-directory: crates/mikasa-ffi
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.3.13750724
-        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../android/app/src/main/jniLibs build --release
+        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../android/app/src/main/jniLibs build --release --locked
 
       - name: Verify generated Kotlin binding is current
         working-directory: crates/mikasa-ffi
         run: |
           set -euo pipefail
-          cargo build
+          cargo build --locked
           cargo run --features cli --bin uniffi-bindgen -- generate \
             --library target/debug/libmikasa_ffi.so \
             --language kotlin \

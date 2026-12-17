@@ -88,7 +88,7 @@ export const state = reactive({
   sourceCounts: {} as Record<string, number>,
   sourceStats: [] as SourceOverview[],
   dataDir: '',
-  version: '1.0.7',
+  version: '1.1.3',
   network: null as NetworkInfo | null,
   networkLoading: false,
   activeView: 'overview' as ViewKey,
@@ -111,7 +111,7 @@ export const state = reactive({
 })
 
 let listenersReady = false
-let updateCheckPromise: Promise<UpdateCheckResult | null> | null = null
+let updateCheckPromise: Promise<UpdateCheckResult> | null = null
 
 function emptyRegionStats(region: RegionInfo): RegionStats {
   return {
@@ -216,26 +216,36 @@ export async function checkForUpdates(options: { silent?: boolean } = {}) {
     if (!options.silent) throw new Error('请在桌面应用中检查更新')
     return null
   }
-  if (updateCheckPromise) return updateCheckPromise
-  state.update.status = 'checking'
-  state.update.error = ''
-  updateCheckPromise = (async () => {
-    try {
-      const info = await api.checkForUpdate()
-      state.update.info = info
-      state.update.status = 'done'
-      state.update.checkedAt = info.checkedAt || new Date().toISOString()
-      return info
-    } catch (error) {
-      state.update.status = 'error'
-      state.update.error = String(error)
-      if (!options.silent) throw error
-      return null
-    } finally {
-      updateCheckPromise = null
+  let pending = updateCheckPromise
+  if (!pending) {
+    state.update.status = 'checking'
+    state.update.error = ''
+    const request = (async () => {
+      try {
+        const info = await api.checkForUpdate()
+        state.update.info = info
+        state.update.status = 'done'
+        state.update.checkedAt = info.checkedAt || new Date().toISOString()
+        return info
+      } catch (error) {
+        state.update.status = 'error'
+        state.update.error = String(error)
+        throw error
+      }
+    })()
+    updateCheckPromise = request
+    pending = request
+    const clearRequest = () => {
+      if (updateCheckPromise === request) updateCheckPromise = null
     }
-  })()
-  return updateCheckPromise
+    void request.then(clearRequest, clearRequest)
+  }
+  try {
+    return await pending
+  } catch (error) {
+    if (!options.silent) throw error
+    return null
+  }
 }
 
 export async function refreshDashboard() {

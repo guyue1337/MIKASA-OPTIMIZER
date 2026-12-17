@@ -2,6 +2,7 @@ use crate::AppState;
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::cmp::Ordering;
 use std::time::Duration;
 use tauri::State;
 
@@ -65,39 +66,118 @@ fn current_platform() -> Platform {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PrereleaseIdentifier {
+    Numeric(String),
+    Alphanumeric(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SemVer {
     major: u64,
     minor: u64,
     patch: u64,
-    prerelease: bool,
+    prerelease: Vec<PrereleaseIdentifier>,
 }
 
 fn parse_version(text: &str) -> Option<SemVer> {
-    let trimmed = text.trim().trim_start_matches(['v', 'V']);
+    let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let core = trimmed.split(['-', '+']).next().unwrap_or_default();
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts
-        .next()
-        .filter(|part| !part.is_empty())
-        .map(|part| part.parse::<u64>().ok())
-        .unwrap_or(Some(0))?;
-    let patch = parts
-        .next()
-        .filter(|part| !part.is_empty())
-        .map(|part| part.parse::<u64>().ok())
-        .unwrap_or(Some(0))?;
-    let suffix = trimmed.get(core.len()..).unwrap_or_default();
-    Some(SemVer {
-        major,
-        minor,
-        patch,
-        prerelease: suffix.starts_with('-'),
-    })
+    let version = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let (before_build, build) = match version.split_once('+') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (version, None),
+    };
+    if let Some(build) = build {
+        if build.is_empty()
+            || build.split('.').any(|identifier| {
+                identifier.is_empty()
+                    || !identifier
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
+        {
+            return None;
+        }
+    }
+    let (core, prerelease_raw) = match before_build.split_once('-') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (before_build, None),
+    };
+    let core_parts = core.split('.').collect::<Vec<_>>();
+    if core_parts.len() != 3 {
+        return None;
+    }
+    let parse_core = |part: &str| -> Option<u64> {
+        if part.is_empty()
+            || !part.bytes().all(|byte| byte.is_ascii_digit())
+            || (part.len() > 1 && part.starts_with('0'))
+        {
+            return None;
+        }
+        part.parse::<u64>().ok()
+    };
+    let major = parse_core(core_parts[0])?;
+    let minor = parse_core(core_parts[1])?;
+    let patch = parse_core(core_parts[2])?;
+    let mut prerelease = Vec::new();
+    if let Some(raw) = prerelease_raw {
+        for identifier in raw.split('.') {
+            if identifier.is_empty()
+                || !identifier
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            {
+                return None;
+            }
+            let numeric = identifier.bytes().all(|byte| byte.is_ascii_digit());
+            if numeric && identifier.len() > 1 && identifier.starts_with('0') {
+                return None;
+            }
+            prerelease.push(if numeric {
+                PrereleaseIdentifier::Numeric(identifier.to_string())
+            } else {
+                PrereleaseIdentifier::Alphanumeric(identifier.to_string())
+            });
+        }
+    }
+    Some(SemVer { major, minor, patch, prerelease })
+}
+
+fn compare_prerelease(latest: &[PrereleaseIdentifier], current: &[PrereleaseIdentifier]) -> Ordering {
+    match (latest.is_empty(), current.is_empty()) {
+        (true, true) => return Ordering::Equal,
+        (true, false) => return Ordering::Greater,
+        (false, true) => return Ordering::Less,
+        (false, false) => {}
+    }
+    for (left, right) in latest.iter().zip(current) {
+        let comparison = match (left, right) {
+            (
+                PrereleaseIdentifier::Numeric(left),
+                PrereleaseIdentifier::Numeric(right),
+            ) => left.len().cmp(&right.len()).then_with(|| left.cmp(right)),
+            (PrereleaseIdentifier::Numeric(_), PrereleaseIdentifier::Alphanumeric(_)) => {
+                Ordering::Less
+            }
+            (PrereleaseIdentifier::Alphanumeric(_), PrereleaseIdentifier::Numeric(_)) => {
+                Ordering::Greater
+            }
+            (
+                PrereleaseIdentifier::Alphanumeric(left),
+                PrereleaseIdentifier::Alphanumeric(right),
+            ) => left.cmp(right),
+        };
+        if comparison != Ordering::Equal {
+            return comparison;
+        }
+    }
+    latest.len().cmp(&current.len())
 }
 
 fn version_is_newer(latest: &str, current: &str) -> bool {
@@ -109,7 +189,7 @@ fn version_is_newer(latest: &str, current: &str) -> bool {
     if latest_core != current_core {
         return latest_core > current_core;
     }
-    !latest.prerelease && current.prerelease
+    compare_prerelease(&latest.prerelease, &current.prerelease) == Ordering::Greater
 }
 
 fn asset_priority(name: &str, platform: Platform) -> Option<u8> {
@@ -328,12 +408,34 @@ mod tests {
     fn version_compare_handles_prefixes_and_multiple_digits() {
         assert!(version_is_newer("v1.2.0", "1.1.1"));
         assert!(version_is_newer("1.10.0", "1.9.9"));
-        assert!(version_is_newer("2.0", "1.99.99"));
+        assert!(version_is_newer("2.0.0", "1.99.99"));
         assert!(!version_is_newer("v1.1.1", "1.1.1"));
         assert!(!version_is_newer("1.1.0", "1.1.1"));
         assert!(!version_is_newer("invalid", "1.1.1"));
         assert!(version_is_newer("1.2.0", "1.2.0-rc.1"));
         assert!(!version_is_newer("1.2.0-rc.1", "1.2.0"));
+        assert!(version_is_newer("1.2.0-rc.10", "1.2.0-rc.2"));
+        assert!(version_is_newer("1.2.0-alpha.beta", "1.2.0-alpha.1"));
+        assert!(version_is_newer("1.2.0-alpha.1", "1.2.0-alpha"));
+        assert!(!version_is_newer("1.2.0+build.9", "1.2.0+build.1"));
+    }
+
+    #[test]
+    fn version_compare_rejects_non_semver_tags() {
+        for invalid in [
+            "1.2",
+            "1",
+            "1.2.3.4",
+            "1..3",
+            "01.2.3",
+            "1.2.3-",
+            "1.2.3-alpha..1",
+            "1.2.3+bad!",
+            "vv1.2.3",
+        ] {
+            assert!(parse_version(invalid).is_none(), "应拒绝 {invalid}");
+            assert!(!version_is_newer(invalid, "1.1.2"));
+        }
     }
 
     #[test]

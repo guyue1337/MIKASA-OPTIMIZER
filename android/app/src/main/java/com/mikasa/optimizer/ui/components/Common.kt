@@ -33,6 +33,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,7 +51,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mikasa.optimizer.core.ScanLogEntry
 import com.mikasa.optimizer.ui.theme.Mikasa
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val CardShape = RoundedCornerShape(14.dp)
 private val ControlShape = RoundedCornerShape(10.dp)
@@ -547,12 +553,14 @@ fun BrandBanner(
 fun EmptyChart(
     modifier: Modifier = Modifier,
     title: String = "等待本轮数据",
+    detail: String = "完成优选后由真实数据绘制",
+    height: Int = 118,
 ) {
     val palette = Mikasa.palette
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(118.dp)
+            .height(height.dp)
             .clip(RoundedCornerShape(11.dp))
             .background(palette.bg1.copy(alpha = if (palette.isDark) 0.5f else 0.55f))
             .border(1.dp, palette.line.copy(alpha = 0.7f), RoundedCornerShape(11.dp)),
@@ -602,7 +610,7 @@ fun EmptyChart(
                 color = palette.text1,
             )
             Text(
-                text = "完成优选后由真实数据绘制",
+                text = detail,
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.text3,
             )
@@ -694,6 +702,149 @@ fun ConsolePanel(
                                 fontFamily = FontFamily.Monospace,
                             ),
                             color = palette.text1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ScanLogPanel(
+    entries: List<ScanLogEntry>,
+    modifier: Modifier = Modifier,
+    emptyTitle: String = "暂无日志",
+    emptyDetail: String = "任务输出会显示在这里",
+    height: Int = 300,
+) {
+    val palette = Mikasa.palette
+    val scrollState = rememberScrollState()
+    val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val lastEntry = entries.lastOrNull()
+    val lastEntryKey = lastEntry?.let { "${it.timestampEpochMs}:${it.level}:${it.message}" }
+    LaunchedEffect(lastEntryKey, scrollState.maxValue) {
+        if (entries.isNotEmpty()) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(palette.bg0.copy(alpha = if (palette.isDark) 0.62f else 0.5f))
+            .border(1.dp, palette.line, RoundedCornerShape(11.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.panel2.copy(alpha = 0.68f))
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf(palette.red, palette.amber, palette.green).forEach { color ->
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(color.copy(alpha = 0.82f)),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "RUNTIME CONSOLE",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.text3,
+                letterSpacing = 1.sp,
+            )
+        }
+        if (entries.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = emptyTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.text1,
+                )
+                Text(
+                    text = emptyDetail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.text2,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                entries.forEach { entry ->
+                    val normalized = entry.level.lowercase(Locale.US)
+                    val levelLabel: String
+                    val levelColor: Color
+                    when (normalized) {
+                        "success", "ok" -> {
+                            levelLabel = "OK"
+                            levelColor = palette.green
+                        }
+                        "warn", "warning" -> {
+                            levelLabel = "WARN"
+                            levelColor = palette.amber
+                        }
+                        "error" -> {
+                            levelLabel = "ERR"
+                            levelColor = palette.red
+                        }
+                        else -> {
+                            levelLabel = "INFO"
+                            levelColor = palette.blueBright
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = runCatching {
+                                timeFormat.format(Date(entry.timestampEpochMs))
+                            }.getOrDefault("--:--:--"),
+                            modifier = Modifier.width(54.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = palette.text3,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = levelLabel,
+                            modifier = Modifier.width(36.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = levelColor,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = entry.message,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                lineHeight = 18.sp,
+                            ),
+                            color = palette.text1,
+                            softWrap = true,
                         )
                     }
                 }

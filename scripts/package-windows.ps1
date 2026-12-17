@@ -103,12 +103,7 @@ if (Test-Path -LiteralPath $portableZip) {
 Compress-Archive -Path (Join-Path $portableDir '*') -DestinationPath $portableZip -CompressionLevel Optimal
 
 $artifacts = @($portableDest, $portableZip, $setupDest)
-$hashLines = foreach ($artifact in $artifacts) {
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $artifact).Hash.ToLowerInvariant()
-    "$hash  $([System.IO.Path]::GetFileName($artifact))"
-}
 $hashPath = Join-Path $outDir 'SHA256SUMS.txt'
-$hashLines | Set-Content -LiteralPath $hashPath -Encoding ascii
 
 $infoPath = Join-Path $outDir 'build-info.txt'
 @(
@@ -126,5 +121,8 @@ $infoPath = Join-Path $outDir 'build-info.txt'
 Write-Host ''
 Write-Host 'Release collection complete:'
 $artifacts | ForEach-Object { Write-Host "  $_" }
-Write-Host "  $hashPath"
 Write-Host "  $infoPath"
+Write-Host ''
+Write-Host 'Final checksum step (requires both Windows and Android assets):'
+Write-Host "  powershell -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'write-release-checksums.ps1')`" -OutputDir `"$outDir`" -Version $version"
+Write-Host "  Output: $hashPath"

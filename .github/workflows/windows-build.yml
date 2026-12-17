@@ -41,8 +41,8 @@ jobs:
       - name: Run Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
-      - name: Build NSIS and MSI
-        run: npm run tauri build -- --bundles nsis,msi
+      - name: Build NSIS installer
+        run: npm run tauri build -- --bundles nsis
 
       - name: Collect build metadata
         shell: pwsh
@@ -56,12 +56,11 @@ jobs:
             Select-Object FullName, Length |
             Out-File artifacts\ci\bundle-files.txt
 
-      - name: Upload installers
+      - name: Upload NSIS installer
         uses: actions/upload-artifact@v4
         with:
           name: mikasa-windows-installers
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
             artifacts/ci/*
           if-no-files-found: error
