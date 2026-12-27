@@ -100,8 +100,9 @@ jobs:
             npm run tauri -- ios build --ci --export-method "$export_method"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
+            unset IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_MOBILE_PROVISION APPLE_DEVELOPMENT_TEAM
             # Tauri 2.12 still constructs AppleConfig before honoring --no-sign.
-            APPLE_DEVELOPMENT_TEAM="${APPLE_DEVELOPMENT_TEAM:-0000000000}" npm run tauri -- ios build --ci --no-sign
+            APPLE_DEVELOPMENT_TEAM="0000000000" npm run tauri -- ios build --ci --no-sign
           fi
 
       - name: Collect IPA
