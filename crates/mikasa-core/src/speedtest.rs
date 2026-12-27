@@ -759,6 +759,26 @@ pub async fn download_probe(
         }
     }
     let seconds = started.elapsed().as_secs_f64();
+    finish_download_probe(
+        status,
+        connected_ip,
+        declared,
+        received,
+        seconds,
+        last_error,
+        min_bytes,
+    )
+}
+
+fn finish_download_probe(
+    status: u16,
+    connected_ip: String,
+    declared: u64,
+    received: u64,
+    seconds: f64,
+    last_error: String,
+    min_bytes: u64,
+) -> DownloadProbe {
     let mb_s = if seconds > 0.0 {
         received as f64 / 1_000_000.0 / seconds
     } else {
@@ -795,6 +815,18 @@ pub async fn download_probe(
             ..Default::default()
         };
     }
+    if !last_error.trim().is_empty() {
+        return DownloadProbe {
+            ok: false,
+            bytes: received,
+            seconds,
+            mb_s,
+            mbps,
+            status,
+            connected_ip,
+            error: last_error,
+        };
+    }
     DownloadProbe {
         ok: true,
         bytes: received,
@@ -803,7 +835,7 @@ pub async fn download_probe(
         mbps,
         status,
         connected_ip,
-        error: last_error,
+        error: String::new(),
     }
 }
 
@@ -874,6 +906,40 @@ mod tests {
             normalized.as_str(),
             "https://speed.cloudflare.com/__down?bytes=52428800"
         );
+    }
+
+    #[test]
+    fn download_probe_rejects_midstream_error_after_minimum_bytes() {
+        let probe = finish_download_probe(
+            200,
+            "104.16.0.1".to_string(),
+            10_000_000,
+            2_000_000,
+            1.0,
+            "下载流中断: connection reset".to_string(),
+            64 * 1024,
+        );
+        assert!(!probe.ok);
+        assert_eq!(probe.bytes, 2_000_000);
+        assert!(probe.mb_s > 0.0);
+        assert!(probe.error.contains("下载流中断"));
+    }
+
+    #[test]
+    fn download_probe_accepts_clean_time_window_sample() {
+        let probe = finish_download_probe(
+            200,
+            "104.16.0.1".to_string(),
+            100_000_000,
+            2_000_000,
+            2.0,
+            String::new(),
+            64 * 1024,
+        );
+        assert!(probe.ok);
+        assert_eq!(probe.bytes, 2_000_000);
+        assert!((probe.mb_s - 1.0).abs() < 1e-9);
+        assert!(probe.error.is_empty());
     }
 
     #[tokio::test]
