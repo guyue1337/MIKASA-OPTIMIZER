@@ -1,6 +1,7 @@
 package com.mikasa.optimizer.ui.screens
 
 import com.mikasa.optimizer.core.HistoryRecord
+import com.mikasa.optimizer.core.RegionCatalogSupport
 import com.mikasa.optimizer.core.ScanResultItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -70,6 +71,33 @@ class OverviewAnalyticsTest {
         assertEquals(listOf(1, 2, 1), regions.map { it.ipCount })
         assertEquals(50.0, japan.averageLatencyMs, 0.001)
         assertEquals(8.0, japan.averageDownloadMbS, 0.001)
+    }
+
+    @Test
+    fun fullCatalogLabelsGlobalCountriesAndKeepsUnknownSeparate() {
+        val catalog = RegionCatalogSupport.parse(
+            listOf(
+                "hk|香港|🇭🇰",
+                "jp|日本|🇯🇵",
+                "de|德国|🇩🇪",
+                "bd|孟加拉国|🇧🇩",
+            ),
+        )
+        val results = listOf(
+            result("unknown", latency = 80, download = 1.0),
+            result("bd", latency = 70, download = 3.0),
+            result("de", latency = 60, download = 5.0),
+            result("jp", latency = 40, download = 8.0),
+            result("hk", latency = 20, download = 12.0),
+        )
+
+        val regions = aggregateOverviewRegions(results, catalog)
+
+        assertEquals(listOf("hk", "jp", "de", "bd", "unknown"), regions.map { it.region })
+        assertEquals(
+            listOf("香港", "日本", "德国", "孟加拉国", "未知地区"),
+            regions.map { it.label },
+        )
     }
 
     private fun result(

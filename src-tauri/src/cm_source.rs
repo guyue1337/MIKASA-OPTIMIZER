@@ -1,5 +1,7 @@
 use crate::db::{self, CandidateSeed};
-use crate::models::{CmFetchOutcome, CmRawPreview, CmSourceStatus};
+use crate::models::{
+    region_key_for_code, region_name, CmFetchOutcome, CmRawPreview, CmSourceStatus,
+};
 use crate::AppState;
 use chrono::Local;
 use reqwest::header::{ACCEPT, ETAG, USER_AGENT};
@@ -19,29 +21,13 @@ fn now_text() -> String {
 }
 
 fn map_region(code: &str) -> &'static str {
-    match code.trim().to_ascii_uppercase().as_str() {
-        "HK" => "hk",
-        "TW" => "tw",
-        "JP" => "jp",
-        "SG" => "sg",
-        "KR" => "kr",
-        "FR" => "fr",
-        "US" => "us",
-        _ => "",
-    }
+    region_key_for_code(code).unwrap_or("")
 }
 
 fn region_name_cn(code: &str) -> &'static str {
-    match code {
-        "HK" => "香港",
-        "TW" => "台湾",
-        "JP" => "日本",
-        "SG" => "新加坡",
-        "KR" => "韩国",
-        "FR" => "法国",
-        "US" => "美国",
-        _ => "",
-    }
+    region_key_for_code(code)
+        .map(region_name)
+        .unwrap_or("")
 }
 
 pub fn load_status(conn: &rusqlite::Connection) -> CmSourceStatus {

@@ -21,12 +21,12 @@ import {
   X,
 } from '@lucide/vue'
 import { api, isTauri } from '../api'
-import { state, refreshDashboard } from '../store'
-import { isMacOS } from '../platform'
+import { state, refreshDashboard, regionSortPosition } from '../store'
+import { isIOS, isMacOS } from '../platform'
 import type { ExportOptions, GithubStatus, GithubUploadOutcome, ScanResult } from '../types'
 
 const message = useMessage()
-const credentialStoreLabel = isMacOS ? 'Apple 钥匙串' : 'Windows 凭据管理器'
+const credentialStoreLabel = isMacOS || isIOS ? 'Apple 钥匙串' : 'Windows 凭据管理器'
 const repo = ref('')
 const token = ref('')
 const branch = ref('main')
@@ -105,33 +105,20 @@ function limitPerRegion(list: ScanResult[]) {
   return [...grouped.values()].flatMap((group) => group.slice(0, limit)).sort(fastestFirst)
 }
 
-const regionCounts = computed<Record<string, number>>(() => {
-  const counts: Record<string, number> = {}
-  for (const region of state.regions) counts[region.key] = 0
-  for (const row of eligibleRows.value) counts[row.region] = (counts[row.region] || 0) + 1
-  return counts
-})
-
-const extraRegionCounts = computed(() => {
-  let global = 0
-  let unknown = 0
-  for (const row of eligibleRows.value) {
-    if (row.region === 'unknown') unknown += 1
-    else if (!state.regions.some((region) => region.key === row.region)) global += 1
-  }
-  return { global, unknown }
-})
-
 const expectedFiles = computed(() => {
   if (!eligibleRows.value.length) return []
   const ext = uploadFormat.value
   if (uploadMode.value === 'split') {
-    const files = state.regions
-      .filter((region) => (regionCounts.value[region.key] || 0) > 0)
-      .map((region) => `${region.key.toUpperCase()}/all.${ext}`)
-    if (extraRegionCounts.value.global > 0) files.push(`GLOBAL/all.${ext}`)
-    if (extraRegionCounts.value.unknown > 0) files.push(`UNKNOWN/all.${ext}`)
-    return [...files, `all.${ext}`]
+    const keys = Array.from(
+      new Set(eligibleRows.value.map((row) => (row.region || 'unknown').trim().toLowerCase())),
+    ).sort(
+      (left, right) =>
+        regionSortPosition(left) - regionSortPosition(right) || left.localeCompare(right),
+    )
+    return [
+      ...keys.map((key) => `${key.toUpperCase()}/all.${ext}`),
+      `all.${ext}`,
+    ]
   }
   return [`all.${ext}`]
 })

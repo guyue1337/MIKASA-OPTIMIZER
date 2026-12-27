@@ -813,17 +813,21 @@ internal open class UniffiVTableCallbackInterfaceFfiScanObserver(
 
 
 
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
-// N.B. the name of the extension is very misleading, since it is 
-// rather `InterfaceTooLargeException`, caused by too many methods 
+// N.B. the name of the extension is very misleading, since it is
+// rather `InterfaceTooLargeException`, caused by too many methods
 // in the interface for large crates.
 //
 // By splitting the otherwise huge interface into two parts
-// * UniffiLib 
+// * UniffiLib
 // * IntegrityCheckingUniffiLib (this)
 // we allow for ~2x as many methods in the UniffiLib interface.
-// 
-// The `ffi_uniffi_contract_version` method and all checksum methods are put 
+//
+// The `ffi_uniffi_contract_version` method and all checksum methods are put
 // into `IntegrityCheckingUniffiLib` and these methods are called only once,
 // when the library is loaded.
 internal interface IntegrityCheckingUniffiLib : Library {
@@ -833,6 +837,8 @@ internal interface IntegrityCheckingUniffiLib : Library {
 fun uniffi_mikasa_ffi_checksum_func_default_export_options(
 ): Short
 fun uniffi_mikasa_ffi_checksum_func_default_scan_config(
+): Short
+fun uniffi_mikasa_ffi_checksum_func_region_catalog(
 ): Short
 fun uniffi_mikasa_ffi_checksum_func_region_for_colo_code(
 ): Short
@@ -859,6 +865,8 @@ fun uniffi_mikasa_ffi_checksum_method_mikasaengine_history(
 fun uniffi_mikasa_ffi_checksum_method_mikasaengine_import_text(
 ): Short
 fun uniffi_mikasa_ffi_checksum_method_mikasaengine_results(
+): Short
+fun uniffi_mikasa_ffi_checksum_method_mikasaengine_retest_result(
 ): Short
 fun uniffi_mikasa_ffi_checksum_method_mikasaengine_set_settings_json(
 ): Short
@@ -906,8 +914,8 @@ internal interface UniffiLib : Library {
         internal val INSTANCE: UniffiLib by lazy {
             val componentName = "mikasa_ffi"
             // For large crates we prevent `MethodTooLargeException` (see #2340)
-            // N.B. the name of the extension is very misleading, since it is 
-            // rather `InterfaceTooLargeException`, caused by too many methods 
+            // N.B. the name of the extension is very misleading, since it is
+            // rather `InterfaceTooLargeException`, caused by too many methods
             // in the interface for large crates.
             //
             // By splitting the otherwise huge interface into two parts
@@ -915,7 +923,7 @@ internal interface UniffiLib : Library {
             // * IntegrityCheckingUniffiLib
             // And all checksum methods are put into `IntegrityCheckingUniffiLib`
             // we allow for ~2x as many methods in the UniffiLib interface.
-            // 
+            //
             // Thus we first load the library with `loadIndirect` as `IntegrityCheckingUniffiLib`
             // so that we can (optionally!) call `uniffiCheckApiChecksums`...
             loadIndirect<IntegrityCheckingUniffiLib>(componentName)
@@ -930,13 +938,13 @@ internal interface UniffiLib : Library {
             // to trigger this issue, the performance impact is negligible, running on
             // a macOS M1 machine the `loadIndirect` call takes ~50ms.
             val lib = loadIndirect<UniffiLib>(componentName)
-            // No need to check the contract version and checksums, since 
+            // No need to check the contract version and checksums, since
             // we already did that with `IntegrityCheckingUniffiLib` above.
             uniffiCallbackInterfaceFfiScanObserver.register(lib)
             // Loading of library with integrity check done.
             lib
         }
-        
+
         // The Cleaner for the whole library
         internal val CLEANER: UniffiCleaner by lazy {
             UniffiCleaner.create()
@@ -944,87 +952,91 @@ internal interface UniffiLib : Library {
     }
 
     // FFI functions
-    fun uniffi_mikasa_ffi_fn_clone_mikasaengine(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_mikasa_ffi_fn_clone_mikasaengine(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Pointer
-fun uniffi_mikasa_ffi_fn_free_mikasaengine(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_free_mikasaengine(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
-fun uniffi_mikasa_ffi_fn_constructor_mikasaengine_new(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_constructor_mikasaengine_new(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
 ): Pointer
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_build_export(`ptr`: Pointer,`options`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_build_export(`ptr`: Pointer,`options`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_build_github_files(`ptr`: Pointer,`options`: RustBuffer.ByValue,`splitRegions`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_build_github_files(`ptr`: Pointer,`options`: RustBuffer.ByValue,`splitRegions`: Byte,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_candidate_count(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_candidate_count(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Int
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_clear_candidates(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_clear_candidates(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Int
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_clear_history(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_clear_history(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_data_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_data_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_delete_scan(`ptr`: Pointer,`scanId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_delete_scan(`ptr`: Pointer,`scanId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_get_settings_json(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_get_settings_json(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_history(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_history(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_import_text(`ptr`: Pointer,`text`: RustBuffer.ByValue,`port`: Short,`region`: RustBuffer.ByValue,`source`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_import_text(`ptr`: Pointer,`text`: RustBuffer.ByValue,`port`: Short,`region`: RustBuffer.ByValue,`source`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_results(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_results(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_set_settings_json(`ptr`: Pointer,`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_retest_result(`ptr`: Pointer,`ip`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_source_counts_json(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_set_settings_json(`ptr`: Pointer,`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_mikasaengine_start_scan(`ptr`: Pointer,`config`: RustBuffer.ByValue,`observer`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_source_counts_json(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
+): RustBuffer.ByValue
+fun uniffi_mikasa_ffi_fn_method_mikasaengine_start_scan(`ptr`: Pointer,`config`: RustBuffer.ByValue,`observer`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Pointer
-fun uniffi_mikasa_ffi_fn_clone_scansession(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_clone_scansession(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Pointer
-fun uniffi_mikasa_ffi_fn_free_scansession(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_free_scansession(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
-fun uniffi_mikasa_ffi_fn_method_scansession_cancel(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_scansession_cancel(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
-fun uniffi_mikasa_ffi_fn_method_scansession_pause(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_scansession_pause(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
-fun uniffi_mikasa_ffi_fn_method_scansession_resume(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_scansession_resume(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
-fun uniffi_mikasa_ffi_fn_method_scansession_scan_id(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_scansession_scan_id(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_scansession_status(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_scansession_status(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_clone_unixplatformpathscontract(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_clone_unixplatformpathscontract(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Pointer
-fun uniffi_mikasa_ffi_fn_free_unixplatformpathscontract(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_free_unixplatformpathscontract(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
-fun uniffi_mikasa_ffi_fn_constructor_unixplatformpathscontract_new(uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_constructor_unixplatformpathscontract_new(uniffi_out_err: UniffiRustCallStatus,
 ): Pointer
-fun uniffi_mikasa_ffi_fn_method_unixplatformpathscontract_data_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_unixplatformpathscontract_data_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_unixplatformpathscontract_default_backup_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_unixplatformpathscontract_default_backup_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_unixplatformpathscontract_default_export_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_unixplatformpathscontract_default_export_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_method_unixplatformpathscontract_scan_log_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_method_unixplatformpathscontract_scan_log_dir(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
 fun uniffi_mikasa_ffi_fn_init_callback_vtable_ffiscanobserver(`vtable`: UniffiVTableCallbackInterfaceFfiScanObserver,
 ): Unit
-fun uniffi_mikasa_ffi_fn_func_core_info(uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_func_core_info(uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_func_default_export_options(uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_func_default_export_options(uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_func_default_scan_config(uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_func_default_scan_config(uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_func_region_for_colo_code(`colo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_func_region_catalog(uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun uniffi_mikasa_ffi_fn_func_score_node(`speedMbS`: Double,`latencyMs`: Double,`lossPct`: Double,`speedLimitMbS`: Double,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_mikasa_ffi_fn_func_region_for_colo_code(`colo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+): RustBuffer.ByValue
+fun uniffi_mikasa_ffi_fn_func_score_node(`speedMbS`: Double,`latencyMs`: Double,`lossPct`: Double,`speedLimitMbS`: Double,uniffi_out_err: UniffiRustCallStatus,
 ): Double
-fun ffi_mikasa_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun ffi_mikasa_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
-fun ffi_mikasa_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
-fun ffi_mikasa_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
 fun ffi_mikasa_ffi_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1032,7 +1044,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_u8(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_u8(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Byte
 fun ffi_mikasa_ffi_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1040,7 +1052,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_i8(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_i8(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Byte
 fun ffi_mikasa_ffi_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1048,7 +1060,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_u16(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_u16(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Short
 fun ffi_mikasa_ffi_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1056,7 +1068,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_i16(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_i16(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Short
 fun ffi_mikasa_ffi_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1064,7 +1076,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_u32(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_u32(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Int
 fun ffi_mikasa_ffi_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1072,7 +1084,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_i32(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_i32(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Int
 fun ffi_mikasa_ffi_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1080,7 +1092,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_u64(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_u64(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Long
 fun ffi_mikasa_ffi_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1088,7 +1100,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_i64(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_i64(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Long
 fun ffi_mikasa_ffi_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1096,7 +1108,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_f32(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_f32(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Float
 fun ffi_mikasa_ffi_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1104,7 +1116,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_f64(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_f64(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Double
 fun ffi_mikasa_ffi_rust_future_poll_pointer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1112,7 +1124,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_pointer(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_pointer(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_pointer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_pointer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Pointer
 fun ffi_mikasa_ffi_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1120,7 +1132,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_rust_buffer(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_rust_buffer(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): RustBuffer.ByValue
 fun ffi_mikasa_ffi_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
 ): Unit
@@ -1128,7 +1140,7 @@ fun ffi_mikasa_ffi_rust_future_cancel_void(`handle`: Long,
 ): Unit
 fun ffi_mikasa_ffi_rust_future_free_void(`handle`: Long,
 ): Unit
-fun ffi_mikasa_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun ffi_mikasa_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
 ): Unit
 
 }
@@ -1151,6 +1163,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mikasa_ffi_checksum_func_default_scan_config() != 60579.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mikasa_ffi_checksum_func_region_catalog() != 13539.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mikasa_ffi_checksum_func_region_for_colo_code() != 52542.toShort()) {
@@ -1190,6 +1205,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mikasa_ffi_checksum_method_mikasaengine_results() != 24965.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mikasa_ffi_checksum_method_mikasaengine_retest_result() != 35063.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mikasa_ffi_checksum_method_mikasaengine_set_settings_json() != 42549.toShort()) {
@@ -1315,7 +1333,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
         }
     }
 
-/** 
+/**
  * Used to instantiate an interface without an actual pointer, for fakes in tests, mostly.
  *
  * @suppress
@@ -1662,35 +1680,37 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 
 
 public interface MikasaEngineInterface {
-    
+
     fun `buildExport`(`options`: ExportOptionsDto): List<ExportFileDto>
-    
+
     fun `buildGithubFiles`(`options`: ExportOptionsDto, `splitRegions`: kotlin.Boolean): List<ExportFileDto>
-    
+
     fun `candidateCount`(): kotlin.UInt
-    
+
     fun `clearCandidates`(): kotlin.UInt
-    
+
     fun `clearHistory`()
-    
+
     fun `dataDir`(): kotlin.String
-    
+
     fun `deleteScan`(`scanId`: kotlin.String)
-    
+
     fun `getSettingsJson`(): kotlin.String
-    
+
     fun `history`(): List<HistoryDto>
-    
+
     fun `importText`(`text`: kotlin.String, `port`: kotlin.UShort, `region`: kotlin.String?, `source`: kotlin.String): ImportResultDto
-    
+
     fun `results`(): List<ScanResultDto>
-    
+
+    fun `retestResult`(`ip`: kotlin.String, `port`: kotlin.UShort): RetestOutcomeDto
+
     fun `setSettingsJson`(`json`: kotlin.String): kotlin.String
-    
+
     fun `sourceCountsJson`(): kotlin.String
-    
+
     fun `startScan`(`config`: ScanConfigDto, `observer`: FfiScanObserver): ScanSession
-    
+
     companion object
 }
 
@@ -1783,7 +1803,7 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
         }
     }
 
-    
+
     @Throws(FfiException::class)override fun `buildExport`(`options`: ExportOptionsDto): List<ExportFileDto> {
             return FfiConverterSequenceTypeExportFileDto.lift(
     callWithPointer {
@@ -1794,9 +1814,9 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
     @Throws(FfiException::class)override fun `buildGithubFiles`(`options`: ExportOptionsDto, `splitRegions`: kotlin.Boolean): List<ExportFileDto> {
             return FfiConverterSequenceTypeExportFileDto.lift(
     callWithPointer {
@@ -1807,7 +1827,7 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
+
 
     override fun `candidateCount`(): kotlin.UInt {
             return FfiConverterUInt.lift(
@@ -1819,9 +1839,9 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
     @Throws(FfiException::class)override fun `clearCandidates`(): kotlin.UInt {
             return FfiConverterUInt.lift(
     callWithPointer {
@@ -1832,19 +1852,19 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
     @Throws(FfiException::class)override fun `clearHistory`()
-        = 
+        =
     callWithPointer {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_mikasa_ffi_fn_method_mikasaengine_clear_history(
         it, _status)
 }
     }
-    
-    
+
+
 
     override fun `dataDir`(): kotlin.String {
             return FfiConverterString.lift(
@@ -1856,21 +1876,21 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
     @Throws(FfiException::class)override fun `deleteScan`(`scanId`: kotlin.String)
-        = 
+        =
     callWithPointer {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_mikasa_ffi_fn_method_mikasaengine_delete_scan(
         it, FfiConverterString.lower(`scanId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     @Throws(FfiException::class)override fun `getSettingsJson`(): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
@@ -1881,9 +1901,9 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
     @Throws(FfiException::class)override fun `history`(): List<HistoryDto> {
             return FfiConverterSequenceTypeHistoryDto.lift(
     callWithPointer {
@@ -1894,9 +1914,9 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
     @Throws(FfiException::class)override fun `importText`(`text`: kotlin.String, `port`: kotlin.UShort, `region`: kotlin.String?, `source`: kotlin.String): ImportResultDto {
             return FfiConverterTypeImportResultDto.lift(
     callWithPointer {
@@ -1907,9 +1927,9 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
     @Throws(FfiException::class)override fun `results`(): List<ScanResultDto> {
             return FfiConverterSequenceTypeScanResultDto.lift(
     callWithPointer {
@@ -1920,9 +1940,22 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
+    @Throws(FfiException::class)override fun `retestResult`(`ip`: kotlin.String, `port`: kotlin.UShort): RetestOutcomeDto {
+            return FfiConverterTypeRetestOutcomeDto.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_mikasa_ffi_fn_method_mikasaengine_retest_result(
+        it, FfiConverterString.lower(`ip`),FfiConverterUShort.lower(`port`),_status)
+}
+    }
+    )
+    }
+
+
+
     @Throws(FfiException::class)override fun `setSettingsJson`(`json`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
@@ -1933,9 +1966,9 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
     @Throws(FfiException::class)override fun `sourceCountsJson`(): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
@@ -1946,9 +1979,9 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
+
+
     @Throws(FfiException::class)override fun `startScan`(`config`: ScanConfigDto, `observer`: FfiScanObserver): ScanSession {
             return FfiConverterTypeScanSession.lift(
     callWithPointer {
@@ -1959,14 +1992,14 @@ open class MikasaEngine: Disposable, AutoCloseable, MikasaEngineInterface
     }
     )
     }
-    
 
-    
 
-    
-    
+
+
+
+
     companion object
-    
+
 }
 
 /**
@@ -2097,17 +2130,17 @@ public object FfiConverterTypeMikasaEngine: FfiConverter<MikasaEngine, Pointer> 
 
 
 public interface ScanSessionInterface {
-    
+
     fun `cancel`()
-    
+
     fun `pause`()
-    
+
     fun `resume`()
-    
+
     fun `scanId`(): kotlin.String
-    
+
     fun `status`(): kotlin.String
-    
+
     companion object
 }
 
@@ -2194,37 +2227,37 @@ open class ScanSession: Disposable, AutoCloseable, ScanSessionInterface
     }
 
     override fun `cancel`()
-        = 
+        =
     callWithPointer {
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_mikasa_ffi_fn_method_scansession_cancel(
         it, _status)
 }
     }
-    
-    
+
+
 
     override fun `pause`()
-        = 
+        =
     callWithPointer {
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_mikasa_ffi_fn_method_scansession_pause(
         it, _status)
 }
     }
-    
-    
+
+
 
     override fun `resume`()
-        = 
+        =
     callWithPointer {
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_mikasa_ffi_fn_method_scansession_resume(
         it, _status)
 }
     }
-    
-    
+
+
 
     override fun `scanId`(): kotlin.String {
             return FfiConverterString.lift(
@@ -2236,7 +2269,7 @@ open class ScanSession: Disposable, AutoCloseable, ScanSessionInterface
     }
     )
     }
-    
+
 
     override fun `status`(): kotlin.String {
             return FfiConverterString.lift(
@@ -2248,14 +2281,14 @@ open class ScanSession: Disposable, AutoCloseable, ScanSessionInterface
     }
     )
     }
-    
 
-    
 
-    
-    
+
+
+
+
     companion object
-    
+
 }
 
 /**
@@ -2386,15 +2419,15 @@ public object FfiConverterTypeScanSession: FfiConverter<ScanSession, Pointer> {
 
 
 public interface UnixPlatformPathsContractInterface {
-    
+
     fun `dataDir`(): kotlin.String
-    
+
     fun `defaultBackupDir`(): kotlin.String
-    
+
     fun `defaultExportDir`(): kotlin.String
-    
+
     fun `scanLogDir`(): kotlin.String
-    
+
     companion object
 }
 
@@ -2497,7 +2530,7 @@ open class UnixPlatformPathsContract: Disposable, AutoCloseable, UnixPlatformPat
     }
     )
     }
-    
+
 
     override fun `defaultBackupDir`(): kotlin.String {
             return FfiConverterString.lift(
@@ -2509,7 +2542,7 @@ open class UnixPlatformPathsContract: Disposable, AutoCloseable, UnixPlatformPat
     }
     )
     }
-    
+
 
     override fun `defaultExportDir`(): kotlin.String {
             return FfiConverterString.lift(
@@ -2521,7 +2554,7 @@ open class UnixPlatformPathsContract: Disposable, AutoCloseable, UnixPlatformPat
     }
     )
     }
-    
+
 
     override fun `scanLogDir`(): kotlin.String {
             return FfiConverterString.lift(
@@ -2533,14 +2566,14 @@ open class UnixPlatformPathsContract: Disposable, AutoCloseable, UnixPlatformPat
     }
     )
     }
-    
 
-    
 
-    
-    
+
+
+
+
     companion object
-    
+
 }
 
 /**
@@ -2574,11 +2607,11 @@ public object FfiConverterTypeUnixPlatformPathsContract: FfiConverter<UnixPlatfo
 
 
 data class CoreInfo (
-    var `version`: kotlin.String, 
-    var `regionOrder`: List<kotlin.String>, 
+    var `version`: kotlin.String,
+    var `regionOrder`: List<kotlin.String>,
     var `scanExecutorWired`: kotlin.Boolean
 ) {
-    
+
     companion object
 }
 
@@ -2610,10 +2643,10 @@ public object FfiConverterTypeCoreInfo: FfiConverterRustBuffer<CoreInfo> {
 
 
 data class ExportFileDto (
-    var `name`: kotlin.String, 
+    var `name`: kotlin.String,
     var `content`: kotlin.String
 ) {
-    
+
     companion object
 }
 
@@ -2642,18 +2675,18 @@ public object FfiConverterTypeExportFileDto: FfiConverterRustBuffer<ExportFileDt
 
 
 data class ExportOptionsDto (
-    var `format`: kotlin.String, 
-    var `region`: kotlin.String, 
-    var `perRegionLimit`: kotlin.UInt, 
-    var `minSpeedMbS`: kotlin.Double, 
-    var `maxLatencyMs`: kotlin.Double, 
-    var `includeSpeed`: kotlin.Boolean, 
-    var `includeLatency`: kotlin.Boolean, 
-    var `includeCity`: kotlin.Boolean, 
-    var `includeColo`: kotlin.Boolean, 
+    var `format`: kotlin.String,
+    var `region`: kotlin.String,
+    var `perRegionLimit`: kotlin.UInt,
+    var `minSpeedMbS`: kotlin.Double,
+    var `maxLatencyMs`: kotlin.Double,
+    var `includeSpeed`: kotlin.Boolean,
+    var `includeLatency`: kotlin.Boolean,
+    var `includeCity`: kotlin.Boolean,
+    var `includeColo`: kotlin.Boolean,
     var `includeSource`: kotlin.Boolean
 ) {
-    
+
     companion object
 }
 
@@ -2706,13 +2739,13 @@ public object FfiConverterTypeExportOptionsDto: FfiConverterRustBuffer<ExportOpt
 
 
 data class FinishedEventDto (
-    var `scanId`: kotlin.String, 
-    var `status`: kotlin.String, 
-    var `count`: kotlin.ULong, 
-    var `referenceCount`: kotlin.ULong, 
+    var `scanId`: kotlin.String,
+    var `status`: kotlin.String,
+    var `count`: kotlin.ULong,
+    var `referenceCount`: kotlin.ULong,
     var `message`: kotlin.String
 ) {
-    
+
     companion object
 }
 
@@ -2750,17 +2783,17 @@ public object FfiConverterTypeFinishedEventDto: FfiConverterRustBuffer<FinishedE
 
 
 data class HistoryDto (
-    var `scanId`: kotlin.String, 
-    var `startedAt`: kotlin.String, 
-    var `finishedAt`: kotlin.String, 
-    var `status`: kotlin.String, 
-    var `tested`: kotlin.UInt, 
-    var `passed`: kotlin.UInt, 
-    var `avgLatencyMs`: kotlin.Double, 
-    var `avgSpeedMbS`: kotlin.Double, 
+    var `scanId`: kotlin.String,
+    var `startedAt`: kotlin.String,
+    var `finishedAt`: kotlin.String,
+    var `status`: kotlin.String,
+    var `tested`: kotlin.UInt,
+    var `passed`: kotlin.UInt,
+    var `avgLatencyMs`: kotlin.Double,
+    var `avgSpeedMbS`: kotlin.Double,
     var `regions`: List<kotlin.String>
 ) {
-    
+
     companion object
 }
 
@@ -2810,11 +2843,11 @@ public object FfiConverterTypeHistoryDto: FfiConverterRustBuffer<HistoryDto> {
 
 
 data class ImportResultDto (
-    var `added`: kotlin.UInt, 
-    var `duplicates`: kotlin.UInt, 
+    var `added`: kotlin.UInt,
+    var `duplicates`: kotlin.UInt,
     var `total`: kotlin.UInt
 ) {
-    
+
     companion object
 }
 
@@ -2846,12 +2879,12 @@ public object FfiConverterTypeImportResultDto: FfiConverterRustBuffer<ImportResu
 
 
 data class LogEventDto (
-    var `scanId`: kotlin.String, 
-    var `time`: kotlin.String, 
-    var `level`: kotlin.String, 
+    var `scanId`: kotlin.String,
+    var `time`: kotlin.String,
+    var `level`: kotlin.String,
     var `message`: kotlin.String
 ) {
-    
+
     companion object
 }
 
@@ -2886,15 +2919,15 @@ public object FfiConverterTypeLogEventDto: FfiConverterRustBuffer<LogEventDto> {
 
 
 data class ProgressEventDto (
-    var `scanId`: kotlin.String, 
-    var `status`: kotlin.String, 
-    var `phase`: kotlin.String, 
-    var `message`: kotlin.String, 
-    var `tested`: kotlin.ULong, 
-    var `total`: kotlin.ULong, 
+    var `scanId`: kotlin.String,
+    var `status`: kotlin.String,
+    var `phase`: kotlin.String,
+    var `message`: kotlin.String,
+    var `tested`: kotlin.ULong,
+    var `total`: kotlin.ULong,
     var `passed`: kotlin.ULong
 ) {
-    
+
     companion object
 }
 
@@ -2937,25 +2970,73 @@ public object FfiConverterTypeProgressEventDto: FfiConverterRustBuffer<ProgressE
 
 
 
+data class RetestOutcomeDto (
+    var `ok`: kotlin.Boolean,
+    var `message`: kotlin.String,
+    var `tcpOk`: kotlin.Boolean,
+    var `colo`: kotlin.String,
+    var `result`: ScanResultDto?,
+    var `rounds`: List<TestRoundDto>
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRetestOutcomeDto: FfiConverterRustBuffer<RetestOutcomeDto> {
+    override fun read(buf: ByteBuffer): RetestOutcomeDto {
+        return RetestOutcomeDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalTypeScanResultDto.read(buf),
+            FfiConverterSequenceTypeTestRoundDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RetestOutcomeDto) = (
+            FfiConverterBoolean.allocationSize(value.`ok`) +
+            FfiConverterString.allocationSize(value.`message`) +
+            FfiConverterBoolean.allocationSize(value.`tcpOk`) +
+            FfiConverterString.allocationSize(value.`colo`) +
+            FfiConverterOptionalTypeScanResultDto.allocationSize(value.`result`) +
+            FfiConverterSequenceTypeTestRoundDto.allocationSize(value.`rounds`)
+    )
+
+    override fun write(value: RetestOutcomeDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`ok`, buf)
+            FfiConverterString.write(value.`message`, buf)
+            FfiConverterBoolean.write(value.`tcpOk`, buf)
+            FfiConverterString.write(value.`colo`, buf)
+            FfiConverterOptionalTypeScanResultDto.write(value.`result`, buf)
+            FfiConverterSequenceTypeTestRoundDto.write(value.`rounds`, buf)
+    }
+}
+
+
+
 data class ScanConfigDto (
-    var `regions`: List<kotlin.String>, 
-    var `perRegionTop`: kotlin.UInt, 
-    var `downloadTopPerRegion`: kotlin.UInt, 
-    var `port`: kotlin.UShort, 
-    var `concurrency`: kotlin.UInt, 
-    var `latencyLimitMs`: kotlin.Double, 
-    var `speedLimitMbS`: kotlin.Double, 
-    var `downloadSeconds`: kotlin.ULong, 
-    var `minDownloadBytes`: kotlin.ULong, 
-    var `latencyRounds`: kotlin.UInt, 
-    var `stabilityRounds`: kotlin.UInt, 
-    var `downloadThreads`: kotlin.UInt, 
-    var `smartSupplement`: kotlin.Boolean, 
-    var `maxCandidates`: kotlin.UInt, 
-    var `sourceFilter`: List<kotlin.String>, 
+    var `regions`: List<kotlin.String>,
+    var `perRegionTop`: kotlin.UInt,
+    var `downloadTopPerRegion`: kotlin.UInt,
+    var `port`: kotlin.UShort,
+    var `concurrency`: kotlin.UInt,
+    var `latencyLimitMs`: kotlin.Double,
+    var `speedLimitMbS`: kotlin.Double,
+    var `downloadSeconds`: kotlin.ULong,
+    var `minDownloadBytes`: kotlin.ULong,
+    var `latencyRounds`: kotlin.UInt,
+    var `stabilityRounds`: kotlin.UInt,
+    var `downloadThreads`: kotlin.UInt,
+    var `smartSupplement`: kotlin.Boolean,
+    var `maxCandidates`: kotlin.UInt,
+    var `sourceFilter`: List<kotlin.String>,
     var `downloadUrl`: kotlin.String?
 ) {
-    
+
     companion object
 }
 
@@ -3026,25 +3107,31 @@ public object FfiConverterTypeScanConfigDto: FfiConverterRustBuffer<ScanConfigDt
 
 
 data class ScanResultDto (
-    var `ip`: kotlin.String, 
-    var `port`: kotlin.UShort, 
-    var `region`: kotlin.String, 
-    var `regionName`: kotlin.String, 
-    var `city`: kotlin.String, 
-    var `colo`: kotlin.String, 
-    var `latencyMs`: kotlin.Double, 
-    var `jitterMs`: kotlin.Double, 
-    var `speedMbS`: kotlin.Double, 
-    var `speedMbps`: kotlin.Double, 
-    var `lossPct`: kotlin.Double, 
-    var `stability`: kotlin.Double, 
-    var `source`: kotlin.String, 
-    var `status`: kotlin.String, 
-    var `testedAt`: kotlin.String, 
-    var `rank`: kotlin.UInt, 
-    var `score`: kotlin.Double
+    var `ip`: kotlin.String,
+    var `port`: kotlin.UShort,
+    var `region`: kotlin.String,
+    var `regionName`: kotlin.String,
+    var `city`: kotlin.String,
+    var `colo`: kotlin.String,
+    var `latencyMs`: kotlin.Double,
+    var `jitterMs`: kotlin.Double,
+    var `speedMbS`: kotlin.Double,
+    var `speedMbps`: kotlin.Double,
+    var `lossPct`: kotlin.Double,
+    var `stability`: kotlin.Double,
+    var `source`: kotlin.String,
+    var `status`: kotlin.String,
+    var `testedAt`: kotlin.String,
+    var `rank`: kotlin.UInt,
+    var `score`: kotlin.Double,
+    var `downloadStability`: kotlin.Double,
+    var `retestedAt`: kotlin.String,
+    var `previousSpeedMbS`: kotlin.Double?,
+    var `speedDeltaPct`: kotlin.Double?,
+    var `retestStatus`: kotlin.String,
+    var `retestCount`: kotlin.UInt
 ) {
-    
+
     companion object
 }
 
@@ -3071,6 +3158,12 @@ public object FfiConverterTypeScanResultDto: FfiConverterRustBuffer<ScanResultDt
             FfiConverterString.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -3091,7 +3184,13 @@ public object FfiConverterTypeScanResultDto: FfiConverterRustBuffer<ScanResultDt
             FfiConverterString.allocationSize(value.`status`) +
             FfiConverterString.allocationSize(value.`testedAt`) +
             FfiConverterUInt.allocationSize(value.`rank`) +
-            FfiConverterDouble.allocationSize(value.`score`)
+            FfiConverterDouble.allocationSize(value.`score`) +
+            FfiConverterDouble.allocationSize(value.`downloadStability`) +
+            FfiConverterString.allocationSize(value.`retestedAt`) +
+            FfiConverterOptionalDouble.allocationSize(value.`previousSpeedMbS`) +
+            FfiConverterOptionalDouble.allocationSize(value.`speedDeltaPct`) +
+            FfiConverterString.allocationSize(value.`retestStatus`) +
+            FfiConverterUInt.allocationSize(value.`retestCount`)
     )
 
     override fun write(value: ScanResultDto, buf: ByteBuffer) {
@@ -3112,6 +3211,60 @@ public object FfiConverterTypeScanResultDto: FfiConverterRustBuffer<ScanResultDt
             FfiConverterString.write(value.`testedAt`, buf)
             FfiConverterUInt.write(value.`rank`, buf)
             FfiConverterDouble.write(value.`score`, buf)
+            FfiConverterDouble.write(value.`downloadStability`, buf)
+            FfiConverterString.write(value.`retestedAt`, buf)
+            FfiConverterOptionalDouble.write(value.`previousSpeedMbS`, buf)
+            FfiConverterOptionalDouble.write(value.`speedDeltaPct`, buf)
+            FfiConverterString.write(value.`retestStatus`, buf)
+            FfiConverterUInt.write(value.`retestCount`, buf)
+    }
+}
+
+
+
+data class TestRoundDto (
+    var `phase`: kotlin.String,
+    var `round`: kotlin.UInt,
+    var `latencyMs`: kotlin.Double?,
+    var `speedMbS`: kotlin.Double?,
+    var `ok`: kotlin.Boolean,
+    var `message`: kotlin.String
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTestRoundDto: FfiConverterRustBuffer<TestRoundDto> {
+    override fun read(buf: ByteBuffer): TestRoundDto {
+        return TestRoundDto(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TestRoundDto) = (
+            FfiConverterString.allocationSize(value.`phase`) +
+            FfiConverterUInt.allocationSize(value.`round`) +
+            FfiConverterOptionalDouble.allocationSize(value.`latencyMs`) +
+            FfiConverterOptionalDouble.allocationSize(value.`speedMbS`) +
+            FfiConverterBoolean.allocationSize(value.`ok`) +
+            FfiConverterString.allocationSize(value.`message`)
+    )
+
+    override fun write(value: TestRoundDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`phase`, buf)
+            FfiConverterUInt.write(value.`round`, buf)
+            FfiConverterOptionalDouble.write(value.`latencyMs`, buf)
+            FfiConverterOptionalDouble.write(value.`speedMbS`, buf)
+            FfiConverterBoolean.write(value.`ok`, buf)
+            FfiConverterString.write(value.`message`, buf)
     }
 }
 
@@ -3120,45 +3273,45 @@ public object FfiConverterTypeScanResultDto: FfiConverterRustBuffer<ScanResultDt
 
 
 sealed class FfiException: kotlin.Exception() {
-    
+
     class Validation(
-        
+
         val `detail`: kotlin.String
         ) : FfiException() {
         override val message
             get() = "detail=${ `detail` }"
     }
-    
+
     class NotFound(
-        
+
         val `detail`: kotlin.String
         ) : FfiException() {
         override val message
             get() = "detail=${ `detail` }"
     }
-    
+
     class NotImplemented(
-        
+
         val `detail`: kotlin.String
         ) : FfiException() {
         override val message
             get() = "detail=${ `detail` }"
     }
-    
+
     class Internal(
-        
+
         val `detail`: kotlin.String
         ) : FfiException() {
         override val message
             get() = "detail=${ `detail` }"
     }
-    
+
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<FfiException> {
         override fun lift(error_buf: RustBuffer.ByValue): FfiException = FfiConverterTypeFfiError.lift(error_buf)
     }
 
-    
+
 }
 
 /**
@@ -3166,7 +3319,7 @@ sealed class FfiException: kotlin.Exception() {
  */
 public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
     override fun read(buf: ByteBuffer): FfiException {
-        
+
 
         return when(buf.getInt()) {
             1 -> FfiException.Validation(
@@ -3242,13 +3395,13 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
 
 
 public interface FfiScanObserver {
-    
+
     fun `onProgress`(`progress`: ProgressEventDto)
-    
+
     fun `onLog`(`event`: LogEventDto)
-    
+
     fun `onFinished`(`outcome`: FinishedEventDto)
-    
+
     companion object
 }
 
@@ -3326,6 +3479,38 @@ public object FfiConverterTypeFfiScanObserver: FfiConverterCallbackInterface<Ffi
 /**
  * @suppress
  */
+public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?> {
+    override fun read(buf: ByteBuffer): kotlin.Double? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterDouble.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Double?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterDouble.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Double?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterDouble.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
@@ -3348,6 +3533,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         } else {
             buf.put(1)
             FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeScanResultDto: FfiConverterRustBuffer<ScanResultDto?> {
+    override fun read(buf: ByteBuffer): ScanResultDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeScanResultDto.read(buf)
+    }
+
+    override fun allocationSize(value: ScanResultDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeScanResultDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ScanResultDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeScanResultDto.write(value, buf)
         }
     }
 }
@@ -3462,6 +3679,34 @@ public object FfiConverterSequenceTypeScanResultDto: FfiConverterRustBuffer<List
             FfiConverterTypeScanResultDto.write(it, buf)
         }
     }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTestRoundDto: FfiConverterRustBuffer<List<TestRoundDto>> {
+    override fun read(buf: ByteBuffer): List<TestRoundDto> {
+        val len = buf.getInt()
+        return List<TestRoundDto>(len) {
+            FfiConverterTypeTestRoundDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TestRoundDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTestRoundDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TestRoundDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTestRoundDto.write(it, buf)
+        }
+    }
 } fun `coreInfo`(): CoreInfo {
             return FfiConverterTypeCoreInfo.lift(
     uniffiRustCall() { _status ->
@@ -3470,7 +3715,7 @@ public object FfiConverterSequenceTypeScanResultDto: FfiConverterRustBuffer<List
 }
     )
     }
-    
+
  fun `defaultExportOptions`(): ExportOptionsDto {
             return FfiConverterTypeExportOptionsDto.lift(
     uniffiRustCall() { _status ->
@@ -3479,7 +3724,7 @@ public object FfiConverterSequenceTypeScanResultDto: FfiConverterRustBuffer<List
 }
     )
     }
-    
+
  fun `defaultScanConfig`(): ScanConfigDto {
             return FfiConverterTypeScanConfigDto.lift(
     uniffiRustCall() { _status ->
@@ -3488,7 +3733,16 @@ public object FfiConverterSequenceTypeScanResultDto: FfiConverterRustBuffer<List
 }
     )
     }
-    
+
+ fun `regionCatalog`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_mikasa_ffi_fn_func_region_catalog(
+        _status)
+}
+    )
+    }
+
  fun `regionForColoCode`(`colo`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
     uniffiRustCall() { _status ->
@@ -3497,7 +3751,7 @@ public object FfiConverterSequenceTypeScanResultDto: FfiConverterRustBuffer<List
 }
     )
     }
-    
+
  fun `scoreNode`(`speedMbS`: kotlin.Double, `latencyMs`: kotlin.Double, `lossPct`: kotlin.Double, `speedLimitMbS`: kotlin.Double): kotlin.Double {
             return FfiConverterDouble.lift(
     uniffiRustCall() { _status ->
@@ -3506,6 +3760,6 @@ public object FfiConverterSequenceTypeScanResultDto: FfiConverterRustBuffer<List
 }
     )
     }
-    
+
 
 

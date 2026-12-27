@@ -18,6 +18,7 @@ import {
   Timer,
 } from '@lucide/vue'
 import { api } from '../api'
+import { isIOS } from '../platform'
 import { state, refreshDashboard, isScanActive, checkForUpdates } from '../store'
 import AppSelect from '../components/AppSelect.vue'
 import type { AppSettings, SpeedSourceCompare, SpeedSourceProbe } from '../types'
@@ -226,7 +227,7 @@ async function openData() {
           <label title="每个地区只把真连接延迟最快的前 N 个候选送进下载测速；全部 = 不限制，速度会慢一些">每地区测速数量
             <AppSelect v-model.number="form.downloadTopPerRegion" :options="downloadTopSelectOptions" aria-label="每地区测速数量" />
           </label>
-          <label title="自动会根据窗口大小和系统 DPI 缩放；2K / 4K 屏幕建议保持自动，保存后立即生效">界面缩放
+          <label v-if="!isIOS" title="自动会根据窗口大小和系统 DPI 缩放；2K / 4K 屏幕建议保持自动，保存后立即生效">界面缩放
             <AppSelect v-model="form.uiScale" :options="uiScaleOptions" aria-label="界面缩放" />
           </label>
           <label>真连接延迟上限（ms）<input v-model.number="form.latencyLimitMs" type="number" min="1" /></label>
@@ -312,13 +313,14 @@ async function openData() {
 
       <section class="glass-card settings-card">
         <div class="panel-head"><Database :size="16" /><span>导出与 GitHub</span></div>
-        <label class="field-line">默认导出目录<input v-model="form.exportDir" placeholder="留空使用文档目录" /></label>
+        <label v-if="!isIOS" class="field-line">默认导出目录<input v-model="form.exportDir" placeholder="留空使用文档目录" /></label>
+        <p v-else class="unit-note">iOS 版本会导出到系统「文件」App 的「三笠优选」文件夹，无需填写本地路径。</p>
         <label class="field-line">GitHub 默认分支<input v-model="form.githubDefaultBranch" placeholder="main" /></label>
         <label class="field-line">GitHub 远程目录<input v-model="form.githubRemoteDir" placeholder="mikasa-results" /></label>
         <div class="switch-row">
           <label class="switch-item"><input v-model="form.autoUploadAfterScan" type="checkbox" /><span><strong>扫描完成后自动上传</strong><em>需要先配置 GitHub Token</em></span></label>
         </div>
-        <button class="btn-ghost data-btn" @click="openData"><Database :size="13" />打开数据目录</button>
+        <button v-if="!isIOS" class="btn-ghost data-btn" @click="openData"><Database :size="13" />打开数据目录</button>
       </section>
 
       <section class="glass-card settings-card update-settings-card">

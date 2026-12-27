@@ -128,15 +128,15 @@ artifacts/local-release/MIKASA_OPTIMIZER_<version>_android.apk
 只有在 Windows 安装版、Windows 便携 ZIP 与 Android APK 全部生成后，才运行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\write-release-checksums.ps1 -OutputDir .\artifacts\local-release -Version 1.1.3
+powershell -ExecutionPolicy Bypass -File .\scripts\write-release-checksums.ps1 -OutputDir .\artifacts\local-release -Version 1.2.0
 ```
 
 脚本要求以下三个资产全部存在，缺任何一个会直接失败，不再静默生成残缺清单：
 
 ```text
-MIKASA_OPTIMIZER_1.1.3_x64_setup.exe
-MIKASA_OPTIMIZER_1.1.3_x64_portable.zip
-MIKASA_OPTIMIZER_1.1.3_android.apk
+MIKASA_OPTIMIZER_1.2.0_x64_setup.exe
+MIKASA_OPTIMIZER_1.2.0_x64_portable.zip
+MIKASA_OPTIMIZER_1.2.0_android.apk
 ```
 
 推荐发布顺序：
@@ -146,11 +146,43 @@ cargo ndk 重建 .so
 → android-build.ps1 -Release
 → sign-android.ps1
 → package-windows.ps1 -Build
-→ write-release-checksums.ps1
+→ 推送并触发 iOS IPA Build 工作流并下载 IPA（可选）
+→ write-release-checksums.ps1（IPA 在目录中时自动一并计算校验值）
 → verify-all.ps1
 → 本机静默安装与九页截图验收
-→ 提交 / 推送 / tag / GitHub Release 上传四个资产
+→ 提交 / 推送 / tag / GitHub Release 上传 Windows、Android、iOS 与 SHA256SUMS.txt
 ```
+
+## iOS（IPA）
+
+iOS 构建必须在 macOS + Xcode 环境执行；当前 Windows 构建机不能在本地生成 IPA。仓库提供手动触发的 GitHub Actions 工作流 `.github/workflows/ios-build.yml`（`macos-15` runner）：
+
+1. 安装 Node 24.22.1、Rust `1.100.0` 与 iOS Rust targets。
+2. 执行 `npm ci`、`npm run build`。
+3. 执行 `npm run tauri -- ios init --ci --skip-targets-install` 生成 Xcode 工程。
+4. 将 `src-tauri/icons/ios/*.png` 复制到生成的 AppIcon 资源目录。
+5. 执行 `npm run tauri -- ios build --ci --no-sign` 生成未签名 IPA；如果配置了完整 Apple 签名 Secrets，则改用 `--export-method` 生成签名 IPA。
+
+签名 Secrets（全部配置后才启用签名构建）：
+
+| Secret | 含义 |
+|---|---|
+| `APPLE_DEVELOPMENT_TEAM` | Apple Developer Team ID |
+| `IOS_CERTIFICATE` | Apple 签名 `.p12` 证书的 Base64 文本 |
+| `IOS_CERTIFICATE_PASSWORD` | `.p12` 导出密码 |
+| `IOS_MOBILE_PROVISION` | 与 `com.mikasa.optimizer` 匹配的 `.mobileprovision` Base64 文本 |
+| `MIKASA_DONATE_KEY` | 可选；构建时注入打赏收款码数据，未配置则显示公开版占位说明 |
+
+工作流手动输入 `export_method`：`development` 映射 Tauri 的 `debugging`，`ad-hoc` 映射 `release-testing`，`app-store-connect` 保持同名。产物上传为 artifact：
+
+```text
+artifacts/ios/MIKASA_OPTIMIZER_<version>_ios-unsigned.ipa
+artifacts/ios/MIKASA_OPTIMIZER_<version>_ios.ipa
+```
+
+`src-tauri/Info.ios.plist` 开启 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`，使应用导出的 TXT/CSV 与数据库备份出现在系统「文件」App 的「三笠优选」目录。iOS 端不使用目录选择器，默认写入该目录。
+
+当前环境尚未在真实 macOS 主机或 GitHub macOS runner 上完成 IPA 编译、签名与真机安装验收；发布前需手动触发 `iOS IPA Build` 并检查 artifact。未签名 IPA 只能通过自签/签名服务安装，不能直接侧载到普通设备。
 
 ## macOS
 
@@ -180,11 +212,13 @@ CI 的 macOS job 会执行前端构建、Rust 测试，并产出未签名、未�
 
 - Windows：前端构建、桌面测试、共享核心测试、NSIS 打包与本地安装已验证。
 - Android：本机 SDK / JDK / NDK 与 Gradle 缓存均可用；可本地重建 `.so`、编译 Release APK、对齐签名并运行单元测试。无连接设备时不执行真机安装。
+- iOS：Vue 移动端适配、Tauri iOS 配置、Files App 导出/备份和 IPA CI 工作流已接入；共享 `mobile` cfg 已通过 Android target 编译检查，IPA 实际编译与签名仍待 macOS runner 验证。
 - macOS：配置和 CI 已建立，真实签名、公证和安装体验仍待 macOS 主机验证。
 
 ## 签名与发布限制
 
 - Windows 安装包当前不包含代码签名证书，SmartScreen 可能提示未知发布者。
+- iOS 未签名 IPA 不能直接安装到非越狱设备；签名 IPA 需要用户自备 Apple Developer 证书与 Provisioning Profile。iOS 系统也不允许应用内下载并自动安装 IPA。
 - macOS 产物需要 Developer ID 和 Apple 公证后才能正式分发。
 - Android 本地 Release APK 使用 `private/` 中的项目签名材料签名；签名材料不进入仓库，也不得在日志或文档中泄露。
-- 所有 CI workflow 均不读取 secrets，不创建 Release，不自动上传到 GitHub Release。
+- `MIKASA_DONATE_KEY`、Apple 签名 Secrets 与 Android 签名材料只在对应构建流程中使用，不写入仓库或日志；CI workflow 不自动创建 GitHub Release。

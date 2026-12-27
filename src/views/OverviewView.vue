@@ -22,6 +22,7 @@ import AppSelect from '../components/AppSelect.vue'
 import {
   state,
   regionStatsFor,
+  regionSortPosition,
   startScan,
   toggleRegion,
   selectAllRegions,
@@ -71,45 +72,27 @@ const hasResults = computed(() => state.dashboard.usable > 0)
  */
 const extraRegionStats = computed<RegionStats[]>(() => {
   const preferred = preferredKeys.value
-  const fromDashboard = (state.dashboard.regionStats || [])
-    .filter((row) => !preferred.has(row.key) && Number(row.finalCount || 0) > 0)
-    .sort((a, b) => b.finalCount - a.finalCount)
+  const sortRows = (rows: RegionStats[]) =>
+    rows
+      .filter((row) => !preferred.has(row.key) && Number(row.finalCount || 0) > 0)
+      .sort((a, b) => regionSortPosition(a.key) - regionSortPosition(b.key))
+  const fromDashboard = sortRows(state.dashboard.regionStats || [])
   if (fromDashboard.length) return fromDashboard
-  return (state.scan?.regionStats || [])
-    .filter((row) => !preferred.has(row.key) && Number(row.finalCount || 0) > 0)
-    .sort((a, b) => b.finalCount - a.finalCount)
+  return sortRows(state.scan?.regionStats || [])
 })
 
 const chartStats = computed(() => {
   const base = displayRegions.value.map((region) => regionStatsFor(region.key))
   const extras = extraRegionStats.value
   if (!extras.length) return base
-  const extraKnown = extras.filter((row) => row.key !== 'unknown')
-  const unknown = extras.find((row) => row.key === 'unknown')
+  const seen = new Set(base.map((row) => row.key))
   const result = [...base]
-  if (extraKnown.length) {
-    const total = extraKnown.reduce((sum, row) => sum + row.finalCount, 0)
-    const latency = total ? extraKnown.reduce((sum, row) => sum + row.avgLatency * row.finalCount, 0) / total : 0
-    const speed = total ? extraKnown.reduce((sum, row) => sum + row.avgSpeed * row.finalCount, 0) / total : 0
-    result.push({
-      key: 'global',
-      name: '全球其他',
-      flag: '🌐',
-      candidates: extraKnown.reduce((sum, row) => sum + row.candidates, 0),
-      tcpOk: 0,
-      httpsOk: 0,
-      coloOk: 0,
-      latencyOk: 0,
-      downloadOk: total,
-      speedOk: total,
-      finalCount: total,
-      avgLatency: latency,
-      avgSpeed: speed,
-      latencyEliminated: 0,
-    })
+  for (const row of extras) {
+    if (seen.has(row.key)) continue
+    seen.add(row.key)
+    result.push(row)
   }
-  if (unknown) result.push(unknown)
-  return result
+  return result.sort((a, b) => regionSortPosition(a.key) - regionSortPosition(b.key))
 })
 
 const chartShortNames: Record<string, string> = {
@@ -497,10 +480,6 @@ const coverageRows = computed(() => {
     final: row.finalCount || 0,
   }))
   if (extras.length) return [...preferred, ...extras]
-  const fallback = state.scan?.regionStats?.find((row) => row.key === 'global')
-  if (fallback && fallback.finalCount > 0) {
-    preferred.push({ key: 'global', name: fallback.name || '全球其他地区', colo: '', final: fallback.finalCount })
-  }
   return preferred
 })
 
@@ -556,9 +535,9 @@ const coveredCount = computed(() => coverageRows.value.filter((row) => row.final
 
     <section class="section-block">
       <div class="block-head">
-        <div class="section-title"><Globe :size="16" />选择优选地区</div>
+        <div class="section-title"><Globe :size="16" />选择优先地区</div>
         <div class="block-meta">
-          {{ selectedCount }} / {{ state.regions.length }} 个地区已选择
+          首选 {{ selectedCount }} / {{ state.regions.length }} · 其余全球地区自动探索
           <button class="text-btn" :disabled="scanActive" @click="selectAllRegions">
             {{ allSelected ? '取消全选' : '全部选择' }}
           </button>

@@ -1,5 +1,5 @@
 use crate::models::{ExportOptions, ScanResult};
-use crate::region::{region_name, REGION_ORDER};
+use crate::region::{region_name, region_sort_position, REGION_ORDER};
 use crate::CoreError;
 use std::collections::BTreeMap;
 
@@ -150,14 +150,7 @@ fn speed_first(left: &&ScanResult, right: &&ScanResult) -> std::cmp::Ordering {
 }
 
 fn region_order_key(region: &str) -> (usize, &str) {
-    let index = REGION_ORDER
-        .iter()
-        .position(|key| *key == region)
-        .unwrap_or(match region {
-            "unknown" => 98,
-            _ => 97,
-        });
-    (index, region)
+    (region_sort_position(region), region)
 }
 
 fn selected_rows<'a>(
@@ -284,21 +277,19 @@ pub fn build_github_files_from_results(
     let mut files = Vec::new();
 
     if split_regions {
-        for code in REGION_ORDER {
-            let mut regional = options.clone();
-            regional.region = code.to_string();
-            match build_export_files_from_results(all_results, &regional) {
-                Ok(mut built) => {
-                    if let Some(mut file) = built.pop() {
-                        file.name = format!("{}/all.{extension}", code.to_ascii_uppercase());
-                        files.push(file);
-                    }
-                }
-                Err(error) if error.message().contains("没有符合条件") => {}
-                Err(error) => return Err(error),
-            }
-        }
-        for code in ["global", "unknown"] {
+        let mut region_keys = all_results
+            .iter()
+            .filter(|result| result.status == "passed")
+            .map(|result| result.region.trim().to_string())
+            .filter(|region| !region.is_empty())
+            .collect::<Vec<_>>();
+        region_keys.sort_by(|left, right| {
+            region_sort_position(left)
+                .cmp(&region_sort_position(right))
+                .then_with(|| left.cmp(right))
+        });
+        region_keys.dedup();
+        for code in region_keys {
             let mut regional = options.clone();
             regional.region = code.to_string();
             match build_export_files_from_results(all_results, &regional) {
@@ -364,6 +355,12 @@ mod tests {
             source: "cloudflare".to_string(),
             status: "passed".to_string(),
             tested_at: "2026-11-30 10:00:00".to_string(),
+            download_stability: 0.0,
+            retested_at: String::new(),
+            previous_speed_mb_s: None,
+            speed_delta_pct: None,
+            retest_status: String::new(),
+            retest_count: 0,
         }
     }
 
@@ -467,9 +464,9 @@ mod tests {
     }
 
     #[test]
-    fn github_split_uses_ascii_paths_and_excludes_unknown_from_global() {
-        let mut global = sample_result("de", "德国");
-        global.ip = "198.51.100.11".to_string();
+    fn github_split_uses_actual_countries_and_keeps_unknown_separate() {
+        let mut de = sample_result("de", "德国");
+        de.ip = "198.51.100.11".to_string();
         let mut unknown = sample_result("unknown", "未知地区");
         unknown.ip = "198.51.100.12".to_string();
         let mut jp = sample_result("jp", "日本");
@@ -479,20 +476,37 @@ mod tests {
             include_speed: false,
             ..Default::default()
         };
-        let files =
-            build_github_files_from_results(&[jp, global, unknown], &options, true).unwrap();
+        let files = build_github_files_from_results(&[jp, de, unknown], &options, true).unwrap();
         let jp_file = files.iter().find(|file| file.name == "JP/all.txt").unwrap();
-        let global_file = files
+        let de_file = files
             .iter()
-            .find(|file| file.name == "GLOBAL/all.txt")
+            .find(|file| file.name == "DE/all.txt")
             .unwrap();
         let unknown_file = files
             .iter()
             .find(|file| file.name == "UNKNOWN/all.txt")
             .unwrap();
         assert!(jp_file.content.contains("198.51.100.13:443"));
-        assert!(global_file.content.contains("198.51.100.11:443"));
-        assert!(!global_file.content.contains("198.51.100.12:443"));
+        assert!(de_file.content.contains("198.51.100.11:443"));
+        assert!(!de_file.content.contains("198.51.100.12:443"));
         assert!(unknown_file.content.contains("198.51.100.12:443"));
+        assert!(!files.iter().any(|file| file.name == "GLOBAL/all.txt"));
+    }
+
+    #[test]
+    fn github_split_keeps_legacy_global_rows_exportable() {
+        let mut global = sample_result("global", "全球其他地区");
+        global.ip = "198.51.100.21".to_string();
+        let options = ExportOptions {
+            include_city: false,
+            include_speed: false,
+            ..Default::default()
+        };
+        let files = build_github_files_from_results(&[global], &options, true).unwrap();
+        let global_file = files
+            .iter()
+            .find(|file| file.name == "GLOBAL/all.txt")
+            .unwrap();
+        assert!(global_file.content.contains("198.51.100.21:443"));
     }
 }

@@ -6,11 +6,15 @@ plugins {
 
 val donationKeyFile = rootProject.projectDir.parentFile.resolve(".env.donation.local")
 val donationKey = providers.environmentVariable("MIKASA_DONATE_KEY").orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
     ?: donationKeyFile.takeIf { it.isFile }
         ?.readLines()
-        ?.firstOrNull { it.startsWith("MIKASA_DONATE_KEY=") }
-        ?.substringAfter("=")
+        ?.firstOrNull { it.trimStart('\uFEFF', ' ', '\t').startsWith("MIKASA_DONATE_KEY=") }
+        ?.substringAfter("=", "")
         ?.trim()
+        ?.trim('"', '\'')
+        ?.takeIf { it.isNotEmpty() }
     ?: ""
 
 android {
@@ -21,8 +25,8 @@ android {
         applicationId = "com.mikasa.optimizer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.1.3"
+        versionCode = 6
+        versionName = "1.2.0"
         buildConfigField("String", "MIKASA_DONATE_KEY", "\"$donationKey\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -30,13 +30,13 @@ import {
 } from '@lucide/vue'
 import { api, isTauri } from '../api'
 import { state, refreshDashboard, refreshSourceStats, isScanActive } from '../store'
-import { isMacOS } from '../platform'
+import { isIOS, isMacOS } from '../platform'
 import AppSelect from '../components/AppSelect.vue'
 import RegionFlag from '../components/RegionFlag.vue'
 import type { CensysStatus, CmRawPreview, CmSourceStatus, CommunitySourceInfo, FilePreview, FofaQueryPreview, FofaStatus, ImportResult, RegistryDiscovery, RegistrySource, SourceOverview, SourceQuality, UrlSource } from '../types'
 
 const message = useMessage()
-const credentialStoreLabel = isMacOS ? 'Apple 钥匙串' : 'Windows 凭据管理器'
+const credentialStoreLabel = isMacOS || isIOS ? 'Apple 钥匙串' : 'Windows 凭据管理器'
 const tab = ref<'local' | 'url' | 'fofa' | 'cloudflare' | 'cm' | 'github' | 'censys' | 'community'>('local')
 const busy = ref(false)
 const pasteText = ref('')
@@ -84,9 +84,12 @@ const communityStatus = ref<SourceOverview[]>([])
 const communityBusy = ref('')
 const communityMax = ref(5000)
 const communityMap = computed(() => Object.fromEntries(communityStatus.value.map((row) => [row.key, row])))
+const importRegions = computed(() =>
+  state.regionCatalog.length ? state.regionCatalog : state.regions,
+)
 const importRegionOptions = computed(() => [
   { label: '不标注', value: '' },
-  ...state.regions.map((region) => ({ label: region.name, value: region.key })),
+  ...importRegions.value.map((region) => ({ label: region.name, value: region.key })),
 ])
 const censysMaxOptions = [
   { label: '25 条', value: 25 },
@@ -277,7 +280,7 @@ function setImport(result: ImportResult, label: string) {
 
 async function pickFile() {
   if (!isTauri()) {
-    message.warning('文件选择仅在桌面应用中可用')
+    message.warning('文件选择仅在已安装的应用中可用')
     return
   }
   const selected = await open({ multiple: false, filters: [{ name: 'IP 列表', extensions: ['txt', 'csv', 'list'] }] })
@@ -307,7 +310,7 @@ function onDrop(event: DragEvent) {
 async function importPickedFile() {
   if (!preview.value) return
   if (!isTauri()) {
-    message.warning('桌面应用中才能读取本地路径')
+    message.warning('已安装的应用中才能读取本地路径')
     return
   }
   busy.value = true

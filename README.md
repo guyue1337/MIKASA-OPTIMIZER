@@ -1,10 +1,10 @@
 # MIKASA OPTIMIZER · 三笠优选
 
-Windows 桌面端与 Android 移动端 Cloudflare 多地区 IP 优选工具。
+Windows 桌面端、Android 移动端与 iOS（IPA）Cloudflare 多地区 IP 优选工具。
 
-真实 TCP、HTTPS、colo、真连接延迟与下载测速，支持七地区筛选、结果导出、GitHub 订阅上传和历史复测。
+真实 TCP、HTTPS、CF-RAY 严格 colo 校验、真连接延迟与下载测速，支持全球 136 个国家和地区 / 357 个 Cloudflare colo 识别、结果导出、GitHub 订阅上传和降速复测。
 
-> 当前发布：`v1.1.3`
+> 当前发布：`v1.2.0`
 > 授权方式：非商业使用，禁止商用。
 
 ## 界面预览
@@ -16,31 +16,39 @@ Windows 桌面端与 Android 移动端 Cloudflare 多地区 IP 优选工具。
 ## 已实现功能
 
 - 九页界面：总览、IP 来源、扫描任务、地区排名、结果导出、GitHub 上传、历史记录、设置、关于。
-- 七地区优选：香港、台湾、日本、新加坡、韩国、法国、美国；全球其他地区达标节点同样识别并展示。
+- 七地区优选：香港、台湾、日本、新加坡、韩国、法国、美国；其余全球 129 个国家和地区按真实入口 colo 自动识别并独立排列，未知 colo 单独归入「未知地区」，不再被一律折叠成「全球其他地区」。
 - 真实测速：TCP → HTTPS / colo → 多轮真连接延迟 → 实际下载 → 稳定性复测，全部使用真实测速数据。
-- 真连接延迟：参考 v2rayN RealPing 的应用层测速思路，固定候选 IP 与正确 SNI，在同一节点复用持久连接执行多轮真实 HTTPS GET 并读取完整响应；每个节点使用统一总超时预算（首轮 colo 校验样本也计入），统计平均延迟、最小/最大、抖动与丢包，稳定性复测同样以真实 HTTPS 成功率为准。
+- 真连接延迟：参考 v2rayN RealPing 的应用层测速思路，固定候选 IP 与正确 SNI，在同一节点复用持久连接执行多轮真实 HTTPS GET 并读取完整响应；每个节点使用统一总超时预算，统计平均延迟、最小/最大、抖动与丢包，稳定性复测同样以真实 HTTPS 成功率为准。
+- 地区准确性：只有响应头 `CF-RAY` 尾部 colo 与 `/cdn-cgi/trace` 响应体 `colo=` 完全一致时才采信；多轮 RealPing 或稳定性复测中出现 colo 漂移会判定该节点不稳定并排除对应样本，避免把错误页面、代理或路由变化误归类到日本等地区。
+- 性能优化：12,000 条候选导入约 0.1 秒（Rust 端线性去重 + SQLite 预编译批量写入）；HTTPS/colo/延迟阶段复用同一条 HTTP/1.1 连接并提高到 24 并发，稳定性阶段 12 并发，轮次、超时、完整响应读取与判定阈值保持不变；日志批量刷新、排名列表分段渲染、Tauri 重 I/O 命令异步执行，扫描与复测互斥，万级来源下界面不再卡死。
+- 降速复测：地区排名支持单条或批量复测，执行两次完整下载并取均值，两次一致率需 ≥ 60%；较上次下降 ≥ 30% 标记「降速」，提升 ≥ 20% 标记「提速」，超过 24 小时未复测标记「过期」并提示复测；复测后重新应用每地区正式配额，降速节点降级为参考结果。
 - 多来源导入：TXT / CSV、粘贴、URL 订阅、FOFA、Cloudflare 官方段、CM、GitHub Raw、Censys 与社区源。
 - 每地区测速数量可选前 20 / 30 / 50 / 100 / 全部。
 - 结果导出：TXT / CSV、按地区 / 速度 / 延迟筛选、每地区前 5 / 前 10 / 前 30 / 全部，备注字段自由组合。
 - GitHub 上传：支持覆盖全部或追加更新，自动生成 raw / jsDelivr 直链。
 - 地区排名：真实 colo、城市、延迟、下载速度、丢包率，支持排序与复测。
 - 三笠蓝紫深色主题 UI（固定深色，不再提供浅色切换），重做总览参数栏、自绘下拉菜单、统一卡片栅格；扫描任务页补齐 TCP、HTTPS / 真连接延迟、实际下载与稳定性复测阶段显示，独立进度百分比与对齐日志区，高 DPI 字体显示和 2K / 4K 屏幕自动适配。
-- 自动检查更新：Windows 启动后静默比对 GitHub Releases，状态栏提示新版本，设置页支持手动检查、关闭自动检测与打开发布页；Android 支持应用内下载官方 APK 并交给系统安装器，使用 `SHA256SUMS.txt` 校验完整性。
+- 自动检查更新：Windows、Android 与 iOS 启动后静默比对 GitHub Releases，状态栏提示新版本，设置页支持手动检查、关闭自动检测与打开发布页；Android 支持应用内下载官方 APK 并交给系统安装器，使用 `SHA256SUMS.txt` 校验完整性；iOS 受系统限制不应用内安装 IPA，提供 Releases 入口。
+- iOS 适配：复用 Vue + Tauri 2 界面，提供安全的移动端抽屉导航、刘海/底部安全区适配；结果导出与数据库备份写入系统「文件」App 的「三笠优选」目录；`.github/workflows/ios-build.yml` 可在 macOS runner 上生成未签名或 Apple 签名 IPA。
 
 ## 下载与安装
 
 前往 [Releases](../../releases/latest) 下载：
 
-- `MIKASA_OPTIMIZER_1.1.3_x64_setup.exe`：Windows 安装版，安装到当前用户目录，不需要管理员权限。
-- `MIKASA_OPTIMIZER_1.1.3_x64_portable.zip`：Windows 便携版，解压后双击 `三笠优选.exe`。
-- `MIKASA_OPTIMIZER_1.1.3_android.apk`：Android 安装包。
-- `SHA256SUMS.txt`：Windows 与 Android 三个正式资产的 SHA-256 校验清单。
+- `MIKASA_OPTIMIZER_1.2.0_x64_setup.exe`：Windows 安装版，安装到当前用户目录，不需要管理员权限。
+- `MIKASA_OPTIMIZER_1.2.0_x64_portable.zip`：Windows 便携版，解压后双击 `三笠优选.exe`。
+- `MIKASA_OPTIMIZER_1.2.0_android.apk`：Android 安装包。
+- `MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa`（若已随 Release 提供）：未签名 iOS IPA，需要自行签名或通过签名服务安装。
+- `SHA256SUMS.txt`：全部正式资产的 SHA-256 校验清单。
+
+iOS IPA 通过 GitHub Actions 的 `iOS IPA Build` 工作流构建并下载 artifact：未配置 Apple 签名 Secrets 时输出 `MIKASA_OPTIMIZER_<version>_ios-unsigned.ipa`，配置完整签名 Secrets 后输出 `MIKASA_OPTIMIZER_<version>_ios.ipa`。未签名 IPA 无法直接安装到普通设备，需要自行签名或用 Apple 开发者证书重新分发。
 
 ## 软件更新
 
-- Windows 与 Android 启动时都会检查 GitHub Releases；可在设置页关闭“启动时自动检测更新”。
+- Windows、Android 与 iOS 启动时都会检查 GitHub Releases；可在设置页关闭“启动时自动检测更新”。
 - Windows 发现新版本后会显示提示并提供 GitHub Releases 下载入口。
 - Android 发现新版本后可在应用内下载官方 APK，并交给系统安装器确认安装；首次安装未知来源更新时需要在系统设置中允许。
+- iOS 发现新版本后会提供 GitHub Releases 入口，不尝试在应用内安装 IPA（iOS 系统限制）。
 - 更新检查只读取公开的版本信息，不上传本地配置、测速结果或凭据。
 
 **Windows 系统要求**
@@ -54,6 +62,12 @@ Windows 桌面端与 Android 移动端 Cloudflare 多地区 IP 优选工具。
 - Android 8.0 至 Android 15（API 26–35）
 - arm64-v8a 手机；x86_64 模拟器同样可用
 - 安装时需要在系统中允许“安装未知应用”
+
+**iOS 系统要求**
+
+- iOS / iPadOS 15.0 及以上
+- 签名 IPA 需要 Apple 开发者证书与匹配 `com.mikasa.optimizer` 的 Provisioning Profile
+- 未签名 IPA 仅用于签名服务或开发测试，不能直接安装到非越狱设备
 
 Windows 数据库位置：
 
@@ -127,8 +141,18 @@ https://cdn.jsdelivr.net/gh/xxx/xxx@main/mikasa-results/all.txt
 **某个地区没有结果？**
 Cloudflare Anycast 受本地网络、时段和线路影响，软件只展示真实测速结果。
 
+**怎样判断优选出来的 IP 地区准不准？**
+- 软件判定的「地区」是当前这台电脑直连该候选 IP 时，Cloudflare 实际把你接进去的**入口机房**：响应头 `CF-RAY` 尾部 colo 与 `/cdn-cgi/trace` 响应体 `colo=` 必须一致，例如 `NRT` / `HND` 为日本东京，`KIX` / `ITM` 为日本大阪。
+- `/cdn-cgi/trace` 里的 `loc=` 表示你自己的网络出口所在地，不是候选 IP 的地区，软件不会用 `loc` 做归类。
+- 在「地区排名」点「复测」可核对同一 IP 当前 colo、延迟与两次下载速度；若复测期间 colo 发生变化会被标记为不稳定并排除。
+- 手动核验：Windows PowerShell 可执行 `curl.exe --resolve speed.cloudflare.com:443:<候选IP> https://speed.cloudflare.com/cdn-cgi/trace`，把响应头 `CF-RAY` 的最后 3 位与响应体 `colo=` 对比；两者一致且属于日本 colo 列表（NRT/HND/KIX/ITM/FUK/OKA/UKB/CTS）时，才说明从你当前网络进入的是日本机房。
+- 入口 colo 不等于目标网站的最终出口。更换网络、代理或 Cloudflare 线路后，同一个 IP 可能落到其他机房，建议在实际使用网络下复测。
+
 **为什么深度测试默认是 1024 个候选？**
 候选窗口按历史成绩、地区配额和新节点探索综合选取。首次导入且没有历史成绩的 IP，无法在测速前预知绝对最优；软件不会伪造测速结果。
+
+**为什么打赏弹窗显示「收款码未随源码公开」？**
+公开仓库不包含收款码解密密钥，直接克隆源码自行构建会显示占位说明，这是刻意的保护措施。正式构建由维护者在构建环境中提供 `MIKASA_DONATE_KEY`（或本地 `.env.donation.local`），Windows、Android 与 iOS 正式安装包会内置加密后的官方收款码并正常显示微信/支付宝二维码；密钥本身不会进入 Git 仓库或日志。
 
 **GitHub 上传 401 / 403？**
 检查 Token 是否过期、是否具有目标仓库 Contents 读写权限，以及分支是否受保护。

@@ -11,10 +11,17 @@ import {
 } from '@lucide/vue'
 import { api } from '../api'
 import { state } from '../store'
-import { isMacOS } from '../platform'
+import { isIOS, isMacOS } from '../platform'
 import mikasaChild from '../assets/young-mikasa-rail.png'
 import sakuraBranch from '../assets/sakura-branch.svg'
 import wingsOfFreedom from '../assets/wings-of-freedom.svg'
+
+const keychainLabel = isMacOS || isIOS ? 'Apple 钥匙串（Keychain）' : 'Windows 凭据管理器'
+const platformLabel = isIOS
+  ? 'iOS 15+ · IPA'
+  : isMacOS
+    ? 'macOS 11+ · Universal'
+    : 'Windows 10 / 11 · x64'
 
 const info = ref<{ version: string; dataDir: string; dbPath: string }>({
   version: state.version,
@@ -54,11 +61,11 @@ onMounted(async () => {
         <h1>三笠优选</h1>
         <div class="stage-latin">MIKASA <b>OPTIMIZER</b></div>
         <p class="stage-tagline">更优的连接，更好的体验</p>
-        <p class="stage-desc">七地区并发优选 · 真实下载测速 · 城市级节点识别</p>
+        <p class="stage-desc">全球地区并发优选 · 真实下载测速 · 城市级节点识别</p>
         <div class="stage-chips">
           <span class="stage-version">v{{ info.version }}</span>
           <span><ShieldCheck :size="11" />本地运行</span>
-          <span><Zap :size="11" />七地区覆盖</span>
+          <span><Zap :size="11" />全球地区覆盖</span>
           <span><Sparkles :size="11" />真实测速</span>
         </div>
       </div>
@@ -70,14 +77,14 @@ onMounted(async () => {
       <article class="glass-card about-card">
         <div class="panel-head"><Sparkles :size="16" /><span>软件定位</span></div>
         <p>
-          面向普通用户的 Cloudflare IP 优选桌面工具。多来源统一候选池，七地区独立扫描，
+          面向普通用户的 Cloudflare IP 优选跨平台工具。多来源统一候选池，七大首选地区独立扫描，其余全球地区按 CF-RAY 与 trace 双重校验的真实入口 colo 自动识别，
           真实 TCP、HTTPS、延迟与下载速度测试，输出可直接导入客户端的节点列表。
         </p>
         <div class="feature-tags">
           <span>真实下载测速</span>
           <span>CF-RAY colo 识别</span>
           <span>城市级显示</span>
-          <span>七地区独立</span>
+          <span>全球地区独立识别</span>
           <span>SQLite 历史</span>
           <span>GitHub 上传</span>
         </div>
@@ -87,10 +94,13 @@ onMounted(async () => {
         <div class="panel-head"><ShieldCheck :size="16" /><span>数据与隐私</span></div>
         <p>
           FOFA API Key、GitHub Token 保存在
-          {{ isMacOS ? 'Apple 钥匙串（Keychain）' : 'Windows 凭据管理器' }}，不写入配置文件或日志。
+          {{ keychainLabel }}，不写入配置文件或日志。
           本地网络状态只显示省份与运营商，不显示公网 IP、街道、坐标或城市级详细位置。
         </p>
-        <div class="data-path"><span>数据目录</span><code>{{ info.dataDir || '—' }}</code></div>
+        <div class="data-path">
+          <span>数据目录</span>
+          <code>{{ isIOS ? '应用私有数据目录（系统管理）' : (info.dataDir || '—') }}</code>
+        </div>
         <div class="data-path"><span>数据库</span><code>{{ info.dbPath || '—' }}</code></div>
       </article>
 
@@ -116,7 +126,7 @@ onMounted(async () => {
 
     <footer class="about-footer">
       <span><Info :size="12" />MIKASA OPTIMIZER · 本地运行，不上传测速结果</span>
-      <span>{{ isMacOS ? 'macOS 11+ · Universal' : 'Windows 10 / 11 · x64' }}</span>
+      <span>{{ platformLabel }}</span>
     </footer>
   </div>
 </template>

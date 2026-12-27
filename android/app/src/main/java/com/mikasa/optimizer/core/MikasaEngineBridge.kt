@@ -8,6 +8,18 @@ interface MikasaEngineBridge {
     val nativeCoreStatus: NativeCoreStatus
         get() = NativeCoreStatus(detail = CORE_NOT_READY_MESSAGE)
 
+    val regionCatalog: List<RegionOptionItem>
+        get() = emptyList()
+
+    val preferredRegions: List<String>
+        get() = nativeCoreStatus.regionOrder
+
+    fun regionLabel(key: String): String =
+        RegionCatalogSupport.label(regionCatalog, key)
+
+    fun regionSortPosition(key: String): Int =
+        RegionCatalogSupport.sortPosition(regionCatalog, key)
+
     val nativeCoreLoaded: Boolean
         get() = nativeCoreStatus.loaded
 
@@ -48,6 +60,8 @@ interface MikasaEngineBridge {
     fun observeScanLogs(): Flow<ScanLogEntry>
 
     suspend fun getResults(filter: ResultFilter): BridgeResult<List<ScanResultItem>>
+
+    suspend fun retestResult(ip: String, port: Int): BridgeResult<RetestOutcomeResult>
 
     suspend fun loadSettings(): BridgeResult<AppSettings>
 

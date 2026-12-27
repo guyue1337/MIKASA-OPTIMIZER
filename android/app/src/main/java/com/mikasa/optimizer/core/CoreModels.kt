@@ -89,6 +89,7 @@ data class ScanResultItem(
     val ip: String,
     val port: Int,
     val region: String,
+    val regionName: String = region,
     val city: String? = null,
     val colo: String? = null,
     val latencyMs: Int? = null,
@@ -98,6 +99,30 @@ data class ScanResultItem(
     val score: Double? = null,
     val stabilityPercent: Double? = null,
     val status: String,
+    val testedAt: String? = null,
+    val downloadStability: Double? = null,
+    val retestedAt: String? = null,
+    val previousSpeedMbS: Double? = null,
+    val speedDeltaPct: Double? = null,
+    val retestStatus: String? = null,
+    val retestCount: Int = 0,
+    val rounds: List<TestRoundItem> = emptyList(),
+)
+
+data class TestRoundItem(
+    val phase: String,
+    val round: Int,
+    val latencyMs: Double? = null,
+    val speedMbS: Double? = null,
+    val ok: Boolean,
+    val message: String,
+)
+
+data class RetestOutcomeResult(
+    val ok: Boolean,
+    val message: String,
+    val result: ScanResultItem? = null,
+    val rounds: List<TestRoundItem> = emptyList(),
 )
 
 data class ResultFilter(
@@ -143,7 +168,8 @@ enum class ExportFormat {
 enum class ExportScope {
     SELECTED_REGIONS,
     ALL_REGIONS,
-    GLOBAL_AND_UNKNOWN,
+    GLOBAL_REGIONS,
+    UNKNOWN_REGIONS,
 }
 
 data class ExportOptions(

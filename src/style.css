@@ -620,3 +620,1329 @@ html.platform-macos .app-shell {
   height: 100vh;
   height: 100dvh;
 }
+
+/* ===== iOS / touch mobile layout ===== */
+@media (min-width: 0px) {
+  html.platform-mobile,
+  html.platform-mobile body {
+    overscroll-behavior: none;
+  }
+
+  html.platform-mobile .app-shell {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  html.platform-mobile button,
+  html.platform-mobile [role="button"] {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  html.platform-mobile input,
+  html.platform-mobile textarea,
+  html.platform-mobile select {
+    font-size: 16px !important;
+  }
+
+  html.platform-mobile input,
+  html.platform-mobile textarea {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  html.platform-mobile .app-shell .glass-card {
+    background:
+      linear-gradient(148deg, rgba(22, 35, 70, 0.96), rgba(9, 15, 34, 0.98) 58%, rgba(12, 13, 32, 0.98)),
+      var(--panel-solid);
+    box-shadow: 0 12px 34px rgba(10, 23, 63, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    backdrop-filter: none;
+  }
+
+  /* Native-like title bar and navigation drawer */
+  html.platform-mobile .app-shell .titlebar {
+    height: calc(48px + env(safe-area-inset-top, 0px));
+    padding:
+      env(safe-area-inset-top, 0px)
+      calc(12px + env(safe-area-inset-right, 0px))
+      0
+      calc(10px + env(safe-area-inset-left, 0px));
+    background: linear-gradient(90deg, rgba(7, 11, 26, 0.99), rgba(17, 18, 48, 0.98) 62%, rgba(24, 18, 48, 0.97));
+    border-bottom-color: rgba(108, 133, 255, 0.16);
+  }
+
+  html.platform-mobile .app-shell .titlebar .title-left {
+    gap: 8px;
+    width: 100%;
+  }
+
+  html.platform-mobile .app-shell .titlebar .app-name {
+    font-size: 11px;
+    letter-spacing: 0.13em;
+  }
+
+  html.platform-mobile .app-shell .titlebar .app-version {
+    margin-left: auto;
+    padding-right: 2px;
+    font-size: 10.5px;
+  }
+
+  html.platform-mobile .app-shell .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 90;
+    width: min(86vw, 320px);
+    height: 100vh;
+    height: 100dvh;
+    padding-left: env(safe-area-inset-left, 0px);
+    transform: translateX(-104%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.22s ease, visibility 0.22s ease;
+    background:
+      radial-gradient(440px 260px at 50% 4%, rgba(91, 96, 215, 0.34), transparent 68%),
+      radial-gradient(340px 240px at 10% 96%, rgba(97, 55, 170, 0.24), transparent 74%),
+      linear-gradient(180deg, #0a1126 0%, #060b1c 48%, #040713 100%);
+    box-shadow: 22px 0 56px rgba(0, 0, 0, 0.56);
+  }
+
+  html.platform-mobile .app-shell .sidebar.open {
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  html.platform-mobile .app-shell .sidebar-close {
+    position: absolute;
+    z-index: 8;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: 10px;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 1px solid rgba(121, 149, 255, 0.25);
+    border-radius: 9px;
+    background: rgba(6, 10, 24, 0.76);
+    color: #c3d1f6;
+    cursor: pointer;
+  }
+
+  html.platform-mobile .app-shell .sidebar .character-wrap {
+    height: 132px;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  html.platform-mobile .app-shell .sidebar .brand {
+    padding: 0 16px 10px;
+    margin-top: 0;
+    gap: 9px;
+  }
+
+  html.platform-mobile .app-shell .sidebar .brand-title {
+    font-size: 17px;
+  }
+
+  html.platform-mobile .app-shell .sidebar .brand-sub {
+    font-size: 9.5px;
+  }
+
+  html.platform-mobile .app-shell .sidebar .nav-list {
+    gap: 2px;
+    padding: 0 10px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html.platform-mobile .app-shell .sidebar .nav-item {
+    height: 44px;
+    padding: 0 13px;
+    font-size: 13px;
+  }
+
+  html.platform-mobile .app-shell .sidebar .sidebar-footer {
+    min-height: 0;
+    padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  html.platform-mobile .app-shell .sidebar .castle,
+  html.platform-mobile .app-shell .sidebar .footer-quote {
+    display: none;
+  }
+
+  html.platform-mobile .app-shell .sidebar .footer-version {
+    margin-top: 0;
+  }
+
+  html.platform-mobile .app-shell .sidebar .donate-entry {
+    min-height: 44px;
+    margin-top: 8px;
+    padding: 7px 9px;
+  }
+
+  html.platform-mobile .app-shell .sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: rgba(1, 4, 12, 0.72);
+    backdrop-filter: blur(3px);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.platform-mobile .app-shell .shell-main {
+    width: 100%;
+  }
+
+  html.platform-mobile .app-shell .sakura-haze .drift {
+    animation-duration: 22s;
+    opacity: 0.65;
+  }
+
+  /* Network status strip */
+  html.platform-mobile .app-shell .status-strip {
+    height: auto;
+    min-height: 46px;
+    padding: 7px calc(10px + env(safe-area-inset-right, 0px)) 7px calc(10px + env(safe-area-inset-left, 0px));
+    gap: 7px;
+  }
+
+  html.platform-mobile .app-shell .status-left {
+    flex: 1;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  html.platform-mobile .app-shell .status-left .globe-wrap {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+
+  html.platform-mobile .app-shell .status-left .status-kicker,
+  html.platform-mobile .app-shell .status-left .status-done,
+  html.platform-mobile .app-shell .status-right .status-hint {
+    display: none;
+  }
+
+  html.platform-mobile .app-shell .status-left .status-value {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 11.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html.platform-mobile .app-shell .status-right {
+    flex-shrink: 0;
+    gap: 5px;
+  }
+
+  html.platform-mobile .app-shell .status-right .update-pill,
+  html.platform-mobile .app-shell .status-right .redetect {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 10.5px;
+  }
+
+  /* Shared page rhythm */
+  html.platform-mobile .app-shell .content-scroll {
+    padding:
+      0
+      calc(10px + env(safe-area-inset-right, 0px))
+      calc(22px + env(safe-area-inset-bottom, 0px))
+      calc(10px + env(safe-area-inset-left, 0px));
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html.platform-mobile .app-shell .content-scroll.overview-active {
+    display: block;
+    padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+  }
+
+  html.platform-mobile .app-shell .content-scroll.overview-active > .page {
+    flex: none;
+    min-height: 0;
+  }
+
+  html.platform-mobile .app-shell .page {
+    gap: 12px;
+    min-height: 0;
+    padding: 12px 2px 20px;
+  }
+
+  html.platform-mobile .app-shell .page-header {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+    padding-bottom: 10px;
+  }
+
+  html.platform-mobile .app-shell .page-header h1,
+  html.platform-mobile .app-shell .page-header h2 {
+    font-size: 19px;
+  }
+
+  html.platform-mobile .app-shell .page-header p {
+    margin-top: 5px;
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+
+  html.platform-mobile .app-shell .header-actions {
+    width: 100%;
+    gap: 7px;
+  }
+
+  html.platform-mobile .app-shell .header-actions .btn-primary,
+  html.platform-mobile .app-shell .header-actions .btn-ghost {
+    height: 37px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  html.platform-mobile .app-shell .scan-lock-banner {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    top: 6px;
+    font-size: 11px;
+  }
+
+  html.platform-mobile .app-shell .scan-lock-banner span {
+    flex-basis: calc(100% - 26px);
+  }
+
+  html.platform-mobile .app-shell .scan-lock-banner button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* App select */
+  html.platform-mobile .app-shell .app-select__trigger {
+    height: 40px;
+    font-size: 13px;
+  }
+
+  html.platform-mobile body .app-select__menu {
+    padding: 7px;
+    border-radius: 14px;
+    box-shadow: 0 22px 58px rgba(1, 5, 18, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  html.platform-mobile body .app-select__menu .app-select__option {
+    min-height: 44px;
+    padding: 9px 12px;
+    font-size: 14px;
+  }
+
+  /* Overview */
+  html.platform-mobile .app-shell .overview-page {
+    height: auto;
+    min-height: 0;
+    padding: 4px 0 6px;
+    gap: 12px;
+    overflow: visible;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero {
+    flex: none;
+    height: auto;
+    min-height: 0;
+    padding: 12px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 11px 9px;
+    align-items: center;
+    overflow: hidden;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-title {
+    grid-column: 1;
+    grid-row: 1;
+    padding-right: 0;
+    border-right: 0;
+    font-size: 12.5px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-title-icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-start {
+    grid-column: 2;
+    grid-row: 1;
+    width: auto;
+    min-width: 94px;
+    height: 37px;
+    padding: 0 13px;
+    font-size: 12px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-params {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-param-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 6px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-param {
+    gap: 4px;
+    font-size: 10px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-param .app-select.is-compact {
+    width: 100%;
+    min-width: 0;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-param .app-select.is-compact .app-select__trigger {
+    width: 100%;
+    height: 35px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-sakura {
+    right: -80px;
+    top: -42px;
+    width: 210px;
+    height: 108px;
+    opacity: 0.2;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-earth-img {
+    right: -120px;
+    top: 12px;
+    width: 330px;
+    opacity: 0.2;
+  }
+
+  html.platform-mobile .app-shell .overview-page .hero .hero-earth {
+    right: -90px;
+    bottom: -140px;
+    width: 250px;
+    opacity: 0.25;
+  }
+
+  html.platform-mobile .app-shell .overview-page .section-block .block-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 5px 8px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .section-block .section-title {
+    font-size: 13.5px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .section-block .block-meta {
+    width: 100%;
+    justify-content: space-between;
+    font-size: 10.5px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .region-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .region-card {
+    height: 47px;
+    padding: 0 8px;
+    gap: 7px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .region-copy strong {
+    font-size: 11.5px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .region-copy em {
+    display: none;
+  }
+
+  html.platform-mobile .app-shell .overview-page .dashboard-grid {
+    gap: 8px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex: 0 0 auto;
+    gap: 7px;
+    grid-auto-rows: 80px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .stat-card {
+    padding: 8px 9px 5px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .charts-grid {
+    grid-template-columns: 1fr;
+    height: auto;
+    gap: 8px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .chart-card {
+    height: 148px;
+    padding: 10px 10px 4px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .bottom-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .logs-card {
+    height: auto;
+    min-height: 320px;
+    max-height: 460px;
+    padding: 10px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .summary-card {
+    height: auto;
+    min-height: 0;
+    padding: 12px 11px 10px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .coverage-chips {
+    max-height: none;
+  }
+
+  html.platform-mobile .app-shell .overview-page .coverage-chip {
+    height: 30px;
+    font-size: 11px;
+  }
+
+  html.platform-mobile .app-shell .overview-page .overview-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+    line-height: 1.5;
+  }
+
+  /* Scan task */
+  html.platform-mobile .app-shell .scan-page .scan-hero {
+    grid-template-columns: 52px minmax(0, 1fr);
+    grid-template-areas:
+      "orbit copy"
+      "counts counts"
+      "progress progress"
+      "note note";
+    gap: 11px 11px;
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .scan-orbit {
+    width: 52px;
+    height: 52px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .scan-copy h3 {
+    margin-top: 4px;
+    font-size: 13px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .scan-counts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 9px 7px;
+    width: 100%;
+  }
+
+  html.platform-mobile .app-shell .scan-page .scan-counts span {
+    font-size: 10px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .scan-counts strong {
+    font-size: 16px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .scan-counts strong em {
+    font-size: 9.5px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .stage-note {
+    font-size: 10.5px;
+    line-height: 1.6;
+  }
+
+  html.platform-mobile .app-shell .scan-page .phase-flow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    padding: 8px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .phase-item {
+    flex: none;
+    gap: 6px;
+    padding: 7px 6px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .phase-icon {
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+  }
+
+  html.platform-mobile .app-shell .scan-page .phase-item strong {
+    font-size: 10.5px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .phase-item span,
+  html.platform-mobile .app-shell .scan-page .phase-arrow {
+    display: none;
+  }
+
+  html.platform-mobile .app-shell .scan-page .scan-main-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .panel {
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .panel-head {
+    flex-wrap: wrap;
+    gap: 5px 7px;
+    font-size: 12px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .panel-head .panel-note {
+    width: 100%;
+    margin-left: 0;
+    line-height: 1.5;
+  }
+
+  html.platform-mobile .app-shell .scan-page .terminal {
+    height: 360px;
+    min-height: 280px;
+    max-height: 460px;
+  }
+
+  html.platform-mobile .app-shell .scan-page .terminal-line {
+    grid-template-columns: 46px 6px minmax(0, 1fr);
+    column-gap: 6px;
+    font-size: 10.5px;
+  }
+
+  /* Rankings */
+  html.platform-mobile .app-shell .rankings-page .rank-top {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-summary {
+    min-width: 0;
+    gap: 8px;
+    padding: 10px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-medal {
+    width: 31px;
+    height: 31px;
+    flex-shrink: 0;
+    border-radius: 9px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-medal svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-summary div:last-child {
+    min-width: 0;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-summary span {
+    font-size: 10.5px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-summary strong {
+    font-size: 18px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-summary small {
+    display: block;
+    margin-top: 3px;
+    font-size: 9.5px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-body {
+    padding: 10px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-toolbar {
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .region-tabs {
+    gap: 4px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .region-tab {
+    height: 33px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-tools {
+    width: 100%;
+    gap: 6px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .search-box {
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .search-box input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .sort-select {
+    height: 38px;
+    flex-shrink: 0;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-caption {
+    margin-top: 10px;
+    font-size: 11px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .rank-note {
+    font-size: 10.5px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .table-wrap {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .detail-mask {
+    inset: 0;
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .detail-card {
+    width: 100%;
+    max-height: calc(100dvh - 24px);
+    padding: 15px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .detail-head h3 {
+    font-size: 17px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .detail-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .detail-metrics div {
+    padding: 9px;
+  }
+
+  html.platform-mobile .app-shell .rankings-page .round-row {
+    grid-template-columns: 48px 26px 80px minmax(0, 1fr);
+    gap: 5px;
+    font-size: 10.5px;
+  }
+
+  /* Sources */
+  html.platform-mobile .app-shell .sources-page .source-dashboard {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-selector {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .panel-head {
+    flex-wrap: wrap;
+    gap: 5px 7px;
+    font-size: 12px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .panel-head .panel-note {
+    width: 100%;
+    margin-left: 0;
+    line-height: 1.5;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-card {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    gap: 8px;
+    min-height: 64px;
+    padding: 9px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-card-title {
+    gap: 6px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-card-title strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-state {
+    flex-shrink: 0;
+    font-size: 9.5px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-selector-foot {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-aside {
+    gap: 10px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .update-card,
+  html.platform-mobile .app-shell .sources-page .aside-status {
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .update-button {
+    min-height: 52px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .candidate-total strong {
+    font-size: 32px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .config-heading {
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .config-heading em {
+    white-space: normal;
+  }
+
+  html.platform-mobile .app-shell .sources-page .config-heading-state {
+    margin-left: 0;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-stat-card summary {
+    flex-wrap: wrap;
+    padding: 11px 12px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-stat-card summary em {
+    display: none;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-stat-card .source-stat-table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-stat-table {
+    min-width: 520px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-grid,
+  html.platform-mobile .app-shell .sources-page .fofa-grid,
+  html.platform-mobile .app-shell .sources-page .community-layout,
+  html.platform-mobile .app-shell .sources-page .registry-body {
+    grid-template-columns: 1fr;
+  }
+
+  html.platform-mobile .app-shell .sources-page .panel {
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .community-grid {
+    grid-template-columns: 1fr;
+  }
+
+  html.platform-mobile .app-shell .sources-page .cm-metrics,
+  html.platform-mobile .app-shell .sources-page .community-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  html.platform-mobile .app-shell .sources-page .drop-zone,
+  html.platform-mobile .app-shell .sources-page .ip-textarea {
+    min-height: 166px;
+  }
+
+  html.platform-mobile .app-shell .sources-page .source-row {
+    align-items: flex-start;
+  }
+
+  html.platform-mobile .app-shell .sources-page .censys-config input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  html.platform-mobile .app-shell .sources-page .quality-head,
+  html.platform-mobile .app-shell .sources-page .quality-row {
+    min-width: 390px;
+  }
+
+  html.platform-mobile body .sources-page .cm-modal {
+    padding: 10px;
+  }
+
+  html.platform-mobile body .sources-page .cm-modal-card {
+    width: 100%;
+    max-height: calc(100dvh - 30px);
+  }
+
+  html.platform-mobile body .sources-page .cm-modal-head {
+    flex-wrap: wrap;
+    padding: 11px 12px;
+  }
+
+  html.platform-mobile body .sources-page .cm-modal pre {
+    padding: 11px 12px;
+    font-size: 10.5px;
+  }
+
+  /* Export */
+  html.platform-mobile .app-shell .export-page .export-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  html.platform-mobile .app-shell .export-page .panel {
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .export-page .panel-head {
+    margin-bottom: 12px;
+  }
+
+  html.platform-mobile .app-shell .export-page .dir-picker {
+    flex-wrap: wrap;
+  }
+
+  html.platform-mobile .app-shell .export-page .dir-picker input {
+    flex: 1 1 170px;
+    min-width: 0;
+    height: 40px;
+  }
+
+  html.platform-mobile .app-shell .export-page .region-choice {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  html.platform-mobile .app-shell .export-page .region-choice button {
+    min-height: 50px;
+    padding: 8px;
+  }
+
+  html.platform-mobile .app-shell .export-page .format-choice,
+  html.platform-mobile .app-shell .export-page .suffix-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  html.platform-mobile .app-shell .export-page .filter-grid {
+    grid-template-columns: 1fr;
+  }
+
+  html.platform-mobile .app-shell .export-page .preview-table {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html.platform-mobile .app-shell .export-page .preview-row {
+    grid-template-columns: minmax(88px, 1.2fr) minmax(72px, 1fr) 46px 58px;
+    min-width: 282px;
+    font-size: 10.5px;
+  }
+
+  html.platform-mobile .app-shell .export-page .preview-stats {
+    gap: 6px;
+  }
+
+  html.platform-mobile .app-shell .export-page .preview-stats div {
+    padding: 9px 7px;
+  }
+
+  html.platform-mobile .app-shell .export-page .preview-stats strong {
+    font-size: 16px;
+  }
+
+  html.platform-mobile .app-shell .export-page .outcome-card {
+    gap: 9px;
+    padding: 13px;
+  }
+
+  /* GitHub upload */
+  html.platform-mobile .app-shell .github-page .github-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  html.platform-mobile .app-shell .github-page .panel {
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .github-page .two-col {
+    grid-template-columns: 1fr;
+  }
+
+  html.platform-mobile .app-shell .github-page .form-column input {
+    height: 42px;
+  }
+
+  html.platform-mobile .app-shell .github-page .button-row .btn-ghost,
+  html.platform-mobile .app-shell .github-page .button-row .btn-primary {
+    flex: 1 1 auto;
+  }
+
+  html.platform-mobile .app-shell .github-page .outcome-card {
+    gap: 9px;
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .github-page .outcome-icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  html.platform-mobile .app-shell .github-page .raw-url {
+    max-width: 100%;
+    font-size: 10px;
+  }
+
+  html.platform-mobile .app-shell .github-page .outcome-file {
+    flex-wrap: wrap;
+  }
+
+  html.platform-mobile .app-shell .github-page .outcome-file code {
+    flex-basis: 100%;
+  }
+
+  html.platform-mobile body .upload-backdrop {
+    align-items: flex-end;
+    padding: 10px calc(10px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
+  }
+
+  html.platform-mobile body .upload-dialog {
+    width: 100%;
+    max-height: calc(100dvh - 20px - env(safe-area-inset-top, 0px));
+    border-radius: 16px;
+  }
+
+  html.platform-mobile body .upload-dialog .dialog-head {
+    padding: 15px 14px 11px;
+  }
+
+  html.platform-mobile body .upload-dialog .dialog-body {
+    padding: 11px 14px;
+  }
+
+  html.platform-mobile body .upload-dialog .dialog-section {
+    padding: 10px;
+  }
+
+  html.platform-mobile body .upload-dialog .filter-grid,
+  html.platform-mobile body .upload-dialog .mode-grid,
+  html.platform-mobile body .upload-dialog .format-grid {
+    grid-template-columns: 1fr;
+  }
+
+  html.platform-mobile body .upload-dialog .suffix-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  html.platform-mobile body .upload-dialog .dialog-foot {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 11px 14px 14px;
+  }
+
+  html.platform-mobile body .upload-dialog .dialog-foot > span {
+    width: 100%;
+    white-space: normal;
+  }
+
+  html.platform-mobile body .upload-dialog .dialog-foot > div {
+    width: 100%;
+  }
+
+  html.platform-mobile body .upload-dialog .dialog-foot > div button {
+    flex: 1;
+  }
+
+  /* History */
+  html.platform-mobile .app-shell .history-page .history-summary {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+
+  html.platform-mobile .app-shell .history-page .summary-item {
+    padding: 11px 12px;
+  }
+
+  html.platform-mobile .app-shell .history-page .summary-item strong {
+    font-size: 18px;
+  }
+
+  html.platform-mobile .app-shell .history-page .history-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  html.platform-mobile .app-shell .history-page .history-list {
+    padding: 10px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html.platform-mobile .app-shell .history-page .history-row {
+    min-width: 620px;
+  }
+
+  html.platform-mobile .app-shell .history-page .detail-card {
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .history-page .backup-card {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  html.platform-mobile .app-shell .history-page .backup-card div:nth-child(2) {
+    flex: 1 1 calc(100% - 50px);
+  }
+
+  html.platform-mobile .app-shell .history-page .backup-card .btn-ghost {
+    width: 100%;
+  }
+
+  /* Settings */
+  html.platform-mobile .app-shell .settings-page .settings-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .settings-card {
+    gap: 10px;
+    padding: 13px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .field-grid {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .field-grid input,
+  html.platform-mobile .app-shell .settings-page .field-line input {
+    min-height: 42px;
+    padding: 0 10px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .field-line textarea {
+    min-height: 86px;
+    padding: 9px 10px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .field-grid .app-select__trigger {
+    min-height: 42px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .switch-item {
+    font-size: 12px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .switch-item em {
+    font-size: 11px;
+    line-height: 1.45;
+  }
+
+  html.platform-mobile .app-shell .settings-page .data-btn {
+    width: 100%;
+    min-height: 38px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .probe-row {
+    grid-template-columns: 66px 80px minmax(0, 1fr);
+    gap: 6px;
+    font-size: 10.5px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .update-compare {
+    grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
+    gap: 8px;
+    padding: 11px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .update-status-copy {
+    grid-column: 1 / -1;
+    padding: 8px 0 0;
+    border-top: 1px dashed rgba(112, 139, 255, 0.14);
+    border-left: 0;
+  }
+
+  html.platform-mobile .app-shell .settings-page .update-version strong {
+    font-size: 19px;
+  }
+
+  html.platform-mobile .app-shell .settings-page .update-actions {
+    flex-wrap: wrap;
+  }
+
+  html.platform-mobile .app-shell .settings-page .update-actions > button {
+    flex: 1;
+  }
+
+  html.platform-mobile .app-shell .settings-page .settings-footer {
+    flex-direction: column;
+    gap: 6px;
+    line-height: 1.55;
+  }
+
+  html.platform-mobile .app-shell .settings-page .settings-lock {
+    flex-wrap: wrap;
+  }
+
+  html.platform-mobile .app-shell .settings-page .settings-lock .btn-ghost {
+    width: 100%;
+  }
+
+  /* About */
+  html.platform-mobile .app-shell .about-page .about-stage {
+    min-height: 310px;
+    height: auto;
+    padding: 22px 18px 18px;
+  }
+
+  html.platform-mobile .app-shell .about-page .stage-branch {
+    left: -240px;
+    opacity: 0.25;
+  }
+
+  html.platform-mobile .app-shell .about-page .stage-portrait-wrap {
+    right: -12%;
+    width: 88%;
+    opacity: 0.28;
+  }
+
+  html.platform-mobile .app-shell .about-page .stage-copy {
+    position: relative;
+    left: 0;
+    top: 0;
+    width: 100%;
+    transform: none;
+  }
+
+  html.platform-mobile .app-shell .about-page .stage-copy h1 {
+    margin-top: 10px;
+    font-size: 38px;
+  }
+
+  html.platform-mobile .app-shell .about-page .stage-tagline {
+    margin-top: 14px;
+    font-size: 13px;
+  }
+
+  html.platform-mobile .app-shell .about-page .stage-tagline::after {
+    width: 130px;
+  }
+
+  html.platform-mobile .app-shell .about-page .stage-desc {
+    font-size: 11.5px;
+    line-height: 1.6;
+  }
+
+  html.platform-mobile .app-shell .about-page .stage-chips {
+    margin-top: 14px;
+  }
+
+  html.platform-mobile .app-shell .about-page .stage-foot {
+    display: none;
+  }
+
+  html.platform-mobile .app-shell .about-page .about-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  html.platform-mobile .app-shell .about-page .about-card {
+    padding: 13px;
+  }
+
+  html.platform-mobile .app-shell .about-page .data-path {
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  html.platform-mobile .app-shell .about-page .about-footer {
+    flex-direction: column;
+    gap: 5px;
+    line-height: 1.5;
+  }
+
+  /* Dialogs */
+  html.platform-mobile body .donate-backdrop {
+    align-items: center;
+    padding: 12px calc(12px + env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
+  }
+
+  html.platform-mobile body .donate-dialog {
+    width: 100%;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px));
+    padding: 16px;
+    border-radius: 16px;
+  }
+
+  html.platform-mobile body .donate-dialog .donate-close {
+    right: 10px;
+    top: 10px;
+    width: 34px;
+    height: 34px;
+  }
+
+  html.platform-mobile body .donate-dialog .donate-body {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  html.platform-mobile body .donate-dialog .donate-qr-card {
+    width: min(250px, 100%);
+    margin: 0 auto;
+  }
+
+  html.platform-mobile body .donate-dialog .donate-foot {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  html.platform-mobile body .donate-dialog .donate-foot button {
+    width: 100%;
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 370px) {
+  html.platform-mobile .app-shell .overview-page .hero .hero-param-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

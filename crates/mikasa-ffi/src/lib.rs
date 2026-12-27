@@ -3,13 +3,13 @@ uniffi::setup_scaffolding!();
 mod engine;
 
 pub use engine::{
-    ExportFileDto, ExportOptionsDto, HistoryDto, ImportResultDto, MikasaEngine, ScanResultDto,
-    ScanSession,
+    ExportFileDto, ExportOptionsDto, HistoryDto, ImportResultDto, MikasaEngine, RetestOutcomeDto,
+    ScanResultDto, ScanSession, TestRoundDto,
 };
 
 use mikasa_core::models::{ExportOptions, ScanRequest};
 use mikasa_core::platform::PlatformPaths;
-use mikasa_core::region::{region_for_colo, REGION_ORDER};
+use mikasa_core::region::{region_for_any_colo, REGION_ORDER};
 use mikasa_core::{score_for, AppSettings, CoreError};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -236,7 +236,12 @@ pub fn score_node(speed_mb_s: f64, latency_ms: f64, loss_pct: f64, speed_limit_m
 
 #[uniffi::export]
 pub fn region_for_colo_code(colo: String) -> Option<String> {
-    region_for_colo(&colo).map(str::to_string)
+    region_for_any_colo(&colo).map(str::to_string)
+}
+
+#[uniffi::export]
+pub fn region_catalog() -> Vec<String> {
+    engine::region_catalog()
 }
 
 #[uniffi::export]
@@ -263,7 +268,7 @@ mod tests {
     #[test]
     fn ffi_exposes_the_frozen_version_and_region_order() {
         let info = core_info();
-        assert_eq!(info.version, "1.1.3");
+        assert_eq!(info.version, "1.2.0");
         assert_eq!(
             info.region_order,
             vec!["hk", "tw", "jp", "sg", "kr", "fr", "us"]
@@ -274,6 +279,15 @@ mod tests {
     #[test]
     fn ffi_score_uses_the_same_formula() {
         assert!((score_node(10.0, 100.0, 0.0, 1.0) - 92.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ffi_exposes_full_region_catalog_in_canonical_order() {
+        let catalog = region_catalog();
+        assert_eq!(catalog.len(), 136);
+        assert!(catalog[0].starts_with("hk|香港|"));
+        assert!(catalog.iter().any(|item| item.starts_with("de|德国|")));
+        assert!(catalog.iter().any(|item| item.starts_with("bd|孟加拉国|")));
     }
 
     #[test]

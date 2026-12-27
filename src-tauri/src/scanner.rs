@@ -21,7 +21,7 @@ struct LogEvent {
 struct Verified {
     candidate: Candidate,
     region: String,
-    /// 统计分组：首选地区使用其 key；其他实际国家归入 global；无法识别归入 unknown
+    /// 下载候选分组：首选地区使用其 key；其他已知地区归入 global；未知地区保持 unknown
     group: String,
     trace: speedtest::TraceProbe,
     latency: speedtest::LatencyProbe,
@@ -30,6 +30,27 @@ struct Verified {
     score: f64,
     /// 延迟测试成功但超过用户设置的延迟上限：可展示、可下载测速，但不进入正式导出
     below_limit: bool,
+}
+
+fn candidate_stat_key(candidate: &Candidate) -> String {
+    mikasa_core::region_key_for_code(candidate.initial_region.trim())
+        .unwrap_or("unknown")
+        .to_string()
+}
+
+fn ensure_region_stat(progress: &mut ScanProgress, key: &str) {
+    if progress.region_stats.iter().any(|stat| stat.key == key) {
+        return;
+    }
+    progress.region_stats.push(RegionStats {
+        key: key.to_string(),
+        name: region_name(key).to_string(),
+        flag: region_flag(key).to_string(),
+        ..Default::default()
+    });
+    progress
+        .region_stats
+        .sort_by_key(|stat| mikasa_core::region_sort_position(&stat.key));
 }
 
 fn selected_regions(req: &ScanRequest) -> Vec<String> {
@@ -283,11 +304,12 @@ pub async fn run_scan(
         return Err("候选池为空，请先导入 IP 来源".to_string());
     }
     let mut stat_keys = regions.clone();
-    for key in ["global", "unknown"] {
-        if !stat_keys.iter().any(|value| value == key) {
-            stat_keys.push(key.to_string());
-        }
+    for candidate in &candidates {
+        stat_keys.push(candidate_stat_key(candidate));
     }
+    stat_keys.push("unknown".to_string());
+    stat_keys.sort_by_key(|key| mikasa_core::region_sort_position(key));
+    stat_keys.dedup();
     let mut initial_stats = Vec::new();
     for key in &stat_keys {
         let mut stat = RegionStats {
@@ -296,12 +318,10 @@ pub async fn run_scan(
             flag: region_flag(key).to_string(),
             ..Default::default()
         };
-        if key != "global" && key != "unknown" {
-            stat.candidates = candidates
-                .iter()
-                .filter(|c| c.initial_region == *key)
-                .count();
-        }
+        stat.candidates = candidates
+            .iter()
+            .filter(|candidate| candidate_stat_key(candidate) == *key)
+            .count();
         initial_stats.push(stat);
     }
     let progress = Arc::new(Mutex::new(ScanProgress {
@@ -377,11 +397,8 @@ pub async fn run_scan(
                 p.tcp_passed = p.tcp_ok;
                 p.tested = done;
                 p.total = candidates.len();
-                if let Some(stat) = p
-                    .region_stats
-                    .iter_mut()
-                    .find(|s| s.key == candidate.initial_region)
-                {
+                let stat_key = candidate_stat_key(&candidate);
+                if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == stat_key) {
                     stat.tcp_ok += 1;
                 }
             }
@@ -437,9 +454,9 @@ pub async fn run_scan(
         p.tested = 0;
     }
     emit_progress(&app, &progress, &state);
-    // 参考 v2rayN RealPing：HTTPS / colo 校验与真连接延迟使用同一低并发槽位，
-    // 避免高并发 trace 流量与真连接测量互相排队，污染延迟与抖动。
-    let probe_conc = (req.concurrency / 8).clamp(1, 10);
+    // 参考 v2rayN RealPing：HTTPS / colo 校验与真连接延迟在同一 pinned 连接
+    // 上完成，既不重复握手，也避免为同一节点建立两套 TLS 连接。
+    let probe_conc = mikasa_core::scan::https_probe_concurrency(req.concurrency);
     // 所有通过 colo + 多轮真连接延迟的候选都进入下载候选池；延迟上限只在最终筛选时应用
     let mut verified_all: Vec<Verified> = Vec::new();
     let cancel_for_probe = cancel.clone();
@@ -470,10 +487,15 @@ pub async fn run_scan(
                     )
                 }
             };
-            let trace = match tokio::select! {
+            let combined = match tokio::select! {
                 biased;
                 _ = wait_cancelled_flag(cancellation.clone()) => None,
-                result = speedtest::trace_probe(ip, c.port, timeout) => Some(result),
+                result = speedtest::trace_and_real_ping_probe(
+                    ip,
+                    c.port,
+                    rounds,
+                    timeout,
+                ) => Some(result),
             } {
                 Some(result) => result,
                 None => {
@@ -484,24 +506,7 @@ pub async fn run_scan(
                     )
                 }
             };
-            if !trace.ok {
-                return (c, trace, speedtest::LatencyProbe::default());
-            }
-            let latency = match tokio::select! {
-                biased;
-                _ = wait_cancelled_flag(cancellation) => None,
-                result = speedtest::real_ping_probe_with_initial(
-                    ip,
-                    c.port,
-                    rounds,
-                    timeout,
-                    Some(trace.elapsed_ms),
-                ) => Some(result),
-            } {
-                Some(result) => result,
-                None => speedtest::LatencyProbe::default(),
-            };
-            (c, trace, latency)
+            (c, combined.trace, combined.latency)
         }
     }))
     .buffer_unordered(probe_conc);
@@ -518,21 +523,30 @@ pub async fn run_scan(
             if let Some(key) = region {
                 let group_key =
                     mikasa_core::effective_region_group(key, &regions).to_string();
+                let initial_stat_key = candidate_stat_key(&candidate);
                 if let Ok(mut p) = progress.lock() {
+                    ensure_region_stat(&mut p, key);
+                    if initial_stat_key != key {
+                        if let Some(old) = p
+                            .region_stats
+                            .iter_mut()
+                            .find(|stat| stat.key == initial_stat_key)
+                        {
+                            old.candidates = old.candidates.saturating_sub(1);
+                            old.tcp_ok = old.tcp_ok.saturating_sub(1);
+                        }
+                        if let Some(actual) = p.region_stats.iter_mut().find(|stat| stat.key == key) {
+                            actual.candidates += 1;
+                            actual.tcp_ok += 1;
+                        }
+                    }
                     p.https_ok += 1;
                     p.colo_ok += 1;
                     p.https_tested = done;
                     p.https_passed = p.https_ok;
                     p.tested = done;
                     p.total = total_https;
-                    if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == group_key) {
-                        // 无初始地区标签的候选（如 CM 库）只有拿到真实 colo 后才知道归属；
-                        // 把它补记到实际地区池，避免地区表出现「候选 0 / TCP 0 但 HTTPS 47」。
-                        if candidate.initial_region != *key && candidate.initial_region != group_key
-                        {
-                            stat.candidates += 1;
-                            stat.tcp_ok += 1;
-                        }
+                    if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == key) {
                         stat.https_ok += 1;
                         stat.colo_ok += 1;
                     }
@@ -550,7 +564,7 @@ pub async fn run_scan(
                         if !within_limit {
                             p.latency_eliminated += 1;
                         }
-                        if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == group_key) {
+                        if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == key) {
                             stat.latency_ok += 1;
                             if !within_limit {
                                 stat.latency_eliminated += 1;
@@ -921,6 +935,7 @@ pub async fn run_scan(
                 p.download_passed = p.download_ok;
                 p.total = total_downloads;
                 p.tested = done;
+                ensure_region_stat(&mut p, &item.region);
                 if let Some(stat) = p.region_stats.iter_mut().find(|s| s.key == item.region) {
                     stat.download_ok += 1;
                     stat.speed_ok += 1;
@@ -1078,7 +1093,7 @@ pub async fn run_scan(
             }
             emit_progress(&app, &progress, &state);
         }
-        let stability_conc = (req.concurrency / 10).clamp(1, 6);
+        let stability_conc = mikasa_core::scan::stability_probe_concurrency(req.concurrency);
         // 每个复测轮次执行 2 次真实 HTTPS 请求（参考 v2rayN RealPing
         // 的双请求取样节奏），并直接以真实请求成功率计算稳定性。
         let stability_attempts = req.stability_rounds.clamp(1, 5).saturating_mul(2);
@@ -1101,11 +1116,12 @@ pub async fn run_scan(
                 let probe = match tokio::select! {
                     biased;
                     _ = wait_cancelled_flag(cancellation) => None,
-                    result = speedtest::real_ping_probe(
+                    result = speedtest::real_ping_probe_expecting_colo(
                         ip,
                         item.candidate.port,
                         stability_attempts,
                         timeout,
+                        &item.trace.colo,
                     ) => Some(result),
                 } {
                     Some(result) => result,
@@ -1219,6 +1235,12 @@ pub async fn run_scan(
                 source: item.candidate.sources.join("/"),
                 status: status.to_string(),
                 tested_at: db::now_text(),
+                download_stability: 0.0,
+                retested_at: String::new(),
+                previous_speed_mb_s: None,
+                speed_delta_pct: None,
+                retest_status: "fresh".to_string(),
+                retest_count: 0,
             });
             save_candidate_status(
                 &state,
@@ -1288,13 +1310,7 @@ pub async fn run_scan(
         for stat in &mut p.region_stats {
             let group: Vec<&ScanResult> = final_results
                 .iter()
-                .filter(|r| {
-                    (if stat.key == "global" {
-                        !REGION_ORDER.contains(&r.region.as_str()) && r.region != "unknown"
-                    } else {
-                        r.region == stat.key
-                    }) && r.status == "passed"
-                })
+                .filter(|r| r.region == stat.key && r.status == "passed")
                 .collect();
             stat.final_count = group.len();
             stat.avg_latency = if group.is_empty() {
@@ -1341,7 +1357,7 @@ pub async fn run_scan(
         .iter()
         .filter(|r| {
             r.status == "passed"
-                && !REGION_ORDER.contains(&r.region.as_str())
+                && !regions.iter().any(|key| key == &r.region)
                 && r.region != "unknown"
         })
         .count();
@@ -1349,13 +1365,46 @@ pub async fn run_scan(
         .iter()
         .filter(|r| {
             r.status != "passed"
-                && !REGION_ORDER.contains(&r.region.as_str())
+                && !regions.iter().any(|key| key == &r.region)
                 && r.region != "unknown"
         })
         .count();
+    let mut other_region_keys: Vec<String> = final_results
+        .iter()
+        .filter(|r| r.region != "unknown" && !regions.iter().any(|key| key == &r.region))
+        .map(|r| r.region.clone())
+        .collect();
+    other_region_keys.sort_by_key(|key| mikasa_core::region_sort_position(key));
+    other_region_keys.dedup();
+    for key in other_region_keys {
+        let passed = final_results
+            .iter()
+            .filter(|r| r.region == key && r.status == "passed")
+            .count();
+        let below = final_results
+            .iter()
+            .filter(|r| r.region == key && r.status != "passed")
+            .count();
+        log(
+            &app,
+            &state,
+            &scan_id,
+            if passed > 0 { "success" } else { "warn" },
+            &format!(
+                "{}：正式保留 {} 个，另有 {} 个已完成测速但未达标",
+                region_name(&key),
+                passed,
+                below
+            ),
+        );
+    }
     let unknown_passed = final_results
         .iter()
         .filter(|r| r.status == "passed" && r.region == "unknown")
+        .count();
+    let unknown_below = final_results
+        .iter()
+        .filter(|r| r.status != "passed" && r.region == "unknown")
         .count();
     log(
         &app,
@@ -1367,15 +1416,15 @@ pub async fn run_scan(
             global_passed, global_below
         ),
     );
-    if unknown_passed > 0 {
+    if unknown_passed > 0 || unknown_below > 0 {
         log(
             &app,
             &state,
             &scan_id,
-            "success",
+            if unknown_passed > 0 { "success" } else { "warn" },
             &format!(
-                "未知地区：正式保留 {} 个（已保留并标记为未知，不猜测地区）",
-                unknown_passed
+                "未知地区：正式保留 {} 个，另有 {} 个已完成测速但未达标（不猜测地区）",
+                unknown_passed, unknown_below
             ),
         );
     }
@@ -1507,6 +1556,30 @@ mod tests {
             selected_regions(&request(&["jp", "de", "hk", "jp"])),
             vec!["jp".to_string(), "hk".to_string(), "jp".to_string()]
         );
+    }
+
+    #[test]
+    fn region_stats_expand_and_sort_by_actual_country_catalog() {
+        let mut progress = ScanProgress::default();
+        ensure_region_stat(&mut progress, "unknown");
+        ensure_region_stat(&mut progress, "de");
+        ensure_region_stat(&mut progress, "jp");
+        ensure_region_stat(&mut progress, "de");
+        let keys: Vec<&str> = progress
+            .region_stats
+            .iter()
+            .map(|stat| stat.key.as_str())
+            .collect();
+        assert_eq!(keys, vec!["jp", "de", "unknown"]);
+
+        let mut japan = candidate("198.51.100.2");
+        japan.initial_region = "JP".to_string();
+        let mut germany = candidate("198.51.100.3");
+        germany.initial_region = "de".to_string();
+        let unlabeled = candidate("198.51.100.4");
+        assert_eq!(candidate_stat_key(&japan), "jp");
+        assert_eq!(candidate_stat_key(&germany), "de");
+        assert_eq!(candidate_stat_key(&unlabeled), "unknown");
     }
 
     #[test]

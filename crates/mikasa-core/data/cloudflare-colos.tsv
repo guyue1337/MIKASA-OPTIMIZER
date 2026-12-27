@@ -1,0 +1,495 @@
+# MIKASA Cloudflare colo catalog v1
+C	ae	阿联酋
+C	al	阿尔巴尼亚
+C	am	亚美尼亚
+C	ao	安哥拉
+C	ar	阿根廷
+C	at	奥地利
+C	au	澳大利亚
+C	az	阿塞拜疆
+C	bb	巴巴多斯
+C	bd	孟加拉国
+C	be	比利时
+C	bf	布基纳法索
+C	bg	保加利亚
+C	bh	巴林
+C	bn	文莱
+C	bo	玻利维亚
+C	br	巴西
+C	bt	不丹
+C	bw	博茨瓦纳
+C	by	白俄罗斯
+C	ca	加拿大
+C	cd	刚果（金）
+C	ch	瑞士
+C	ci	科特迪瓦
+C	cl	智利
+C	cm	喀麦隆
+C	cn	中国
+C	co	哥伦比亚
+C	cr	哥斯达黎加
+C	cy	塞浦路斯
+C	cz	捷克
+C	de	德国
+C	dj	吉布提
+C	dk	丹麦
+C	do	多米尼加共和国
+C	dz	阿尔及利亚
+C	ec	厄瓜多尔
+C	ee	爱沙尼亚
+C	eg	埃及
+C	es	西班牙
+C	et	埃塞俄比亚
+C	fi	芬兰
+C	fj	斐济
+C	fr	法国
+C	gb	英国
+C	gd	格林纳达
+C	ge	格鲁吉亚
+C	gh	加纳
+C	gr	希腊
+C	gt	危地马拉
+C	gu	关岛
+C	gy	圭亚那
+C	hk	香港
+C	hn	洪都拉斯
+C	hr	克罗地亚
+C	hu	匈牙利
+C	id	印度尼西亚
+C	ie	爱尔兰
+C	il	以色列
+C	in	印度
+C	iq	伊拉克
+C	is	冰岛
+C	it	意大利
+C	jm	牙买加
+C	jo	约旦
+C	jp	日本
+C	ke	肯尼亚
+C	kg	吉尔吉斯斯坦
+C	kh	柬埔寨
+C	kr	韩国
+C	kw	科威特
+C	kz	哈萨克斯坦
+C	la	老挝
+C	lb	黎巴嫩
+C	lk	斯里兰卡
+C	lt	立陶宛
+C	lu	卢森堡
+C	lv	拉脱维亚
+C	md	摩尔多瓦
+C	mg	马达加斯加
+C	mk	北马其顿
+C	mn	蒙古
+C	mo	澳门
+C	mt	马耳他
+C	mu	毛里求斯
+C	mv	马尔代夫
+C	mw	马拉维
+C	mx	墨西哥
+C	my	马来西亚
+C	mz	莫桑比克
+C	na	纳米比亚
+C	nc	新喀里多尼亚
+C	ng	尼日利亚
+C	nl	荷兰
+C	no	挪威
+C	np	尼泊尔
+C	nz	新西兰
+C	om	阿曼
+C	pa	巴拿马
+C	pe	秘鲁
+C	pf	法属波利尼西亚
+C	ph	菲律宾
+C	pk	巴基斯坦
+C	pl	波兰
+C	pr	波多黎各
+C	ps	巴勒斯坦
+C	pt	葡萄牙
+C	py	巴拉圭
+C	qa	卡塔尔
+C	re	留尼汪
+C	ro	罗马尼亚
+C	rs	塞尔维亚
+C	ru	俄罗斯
+C	rw	卢旺达
+C	sa	沙特阿拉伯
+C	se	瑞典
+C	sg	新加坡
+C	si	斯洛文尼亚
+C	sk	斯洛伐克
+C	sn	塞内加尔
+C	sr	苏里南
+C	th	泰国
+C	tj	塔吉克斯坦
+C	tn	突尼斯
+C	tr	土耳其
+C	tt	特立尼达和多巴哥
+C	tw	台湾
+C	tz	坦桑尼亚
+C	ua	乌克兰
+C	ug	乌干达
+C	us	美国
+C	vn	越南
+C	xk	科索沃
+C	za	南非
+C	zm	赞比亚
+C	zw	津巴布韦
+O	AAE	dz	Annaba
+O	ABJ	ci	Abidjan
+O	ABQ	us	Albuquerque
+O	ACC	gh	Accra
+O	ACX	cn	Xingyi
+O	ADB	tr	Izmir
+O	ADD	et	Addis Ababa
+O	ADL	au	Adelaide
+O	AGR	in	Agra
+O	AIP	in	Jalandhar
+O	AKL	nz	Auckland
+O	AKX	kz	Aktobe
+O	ALA	kz	Almaty
+O	ALG	dz	Algiers
+O	AMD	in	Ahmedabad
+O	AMM	jo	Amman
+O	AMS	nl	Amsterdam
+O	ANC	us	Anchorage
+O	ARI	cl	Arica
+O	ARN	se	Stockholm
+O	ARU	br	Aracatuba
+O	ASK	ci	Yamoussoukro
+O	ASU	py	Asunción
+O	ATH	gr	Athens
+O	ATL	us	Atlanta
+O	AUS	us	Austin
+O	AVA	cn	Anshun
+O	BAH	bh	Manama
+O	BAQ	co	Barranquilla
+O	BBI	in	Bhubaneswar
+O	BCN	es	Barcelona
+O	BDQ	in	Jamnagar
+O	BEG	rs	Belgrade
+O	BEL	br	Belém
+O	BEY	lb	Beirut
+O	BGI	bb	Bridgetown
+O	BGR	us	Bangor
+O	BGW	iq	Baghdad
+O	BKK	th	Bangkok
+O	BLR	in	Bangalore
+O	BNA	us	Nashville
+O	BNE	au	Brisbane
+O	BOD	fr	Bordeaux
+O	BOG	co	Bogotá
+O	BOM	in	Mumbai
+O	BOS	us	Boston
+O	BRU	be	Brussels
+O	BSB	br	Brasilia
+O	BSR	iq	Basra
+O	BTS	sk	Bratislava
+O	BUD	hu	Budapest
+O	BWN	bn	Bandar Seri Begawan
+O	CAI	eg	Cairo
+O	CAN	cn	Guangzhou
+O	CAW	br	Campos dos Goytacazes
+O	CBR	au	Canberra
+O	CCU	in	Kolkata
+O	CDG	fr	Paris
+O	CEB	ph	Cebu
+O	CFC	br	Cacador
+O	CGB	br	Cuiaba
+O	CGD	cn	Changde
+O	CGK	id	Jakarta
+O	CGO	cn	Zhengzhou
+O	CGP	bd	Chittagong
+O	CGY	ph	Cagayan de Oro
+O	CHC	nz	Christchurch
+O	CJB	in	Coimbatore
+O	CKG	cn	Chongqing
+O	CLE	us	Cleveland
+O	CLO	co	Cali
+O	CLT	us	Charlotte
+O	CMB	lk	Colombo
+O	CMH	us	Columbus
+O	CNF	br	Belo Horizonte
+O	CNN	in	Kannur
+O	CNX	th	Chiang Mai
+O	COK	in	Kochi
+O	COR	ar	Córdoba
+O	CPH	dk	Copenhagen
+O	CPT	za	Cape Town
+O	CRK	ph	Tarlac City
+O	CSX	cn	Changsha
+O	CTS	jp	Sapporo
+O	CTU	cn	Chengdu
+O	CVG	us	Cincinnati
+O	CWB	br	Curitiba
+O	CZL	dz	Constantine
+O	CZX	cn	Changzhou
+O	DAC	bd	Dhaka
+O	DAD	vn	Da Nang
+O	DAR	tz	Dar es Salaam
+O	DED	in	Dehradun
+O	DEL	in	New Delhi
+O	DEN	us	Denver
+O	DFW	us	Dallas
+O	DKR	sn	Dakar
+O	DLA	cm	Douala
+O	DLC	cn	Dalian
+O	DME	ru	Moscow
+O	DMM	sa	Dammam
+O	DOH	qa	Doha
+O	DPS	id	Denpasar
+O	DTW	us	Detroit
+O	DUB	ie	Dublin
+O	DUR	za	Durban
+O	DUS	de	Düsseldorf
+O	DXB	ae	Dubai
+O	DYU	tj	Dushanbe
+O	EBB	ug	Kampala
+O	EBL	iq	Erbil
+O	EVN	am	Yerevan
+O	EWR	us	Newark
+O	EZE	ar	Buenos Aires
+O	FCO	it	Rome
+O	FIH	cd	Kinshasa
+O	FLN	br	Florianopolis
+O	FOC	cn	Fuzhou
+O	FOR	br	Fortaleza
+O	FRA	de	Frankfurt
+O	FRU	kg	Bishkek
+O	FSD	us	Sioux Falls
+O	FUK	jp	Fukuoka
+O	FUO	cn	Foshan
+O	GBE	bw	Gaborone
+O	GDL	mx	Guadalajara
+O	GEO	gy	Georgetown
+O	GIG	br	Rio de Janeiro
+O	GND	gd	St. George's
+O	GOT	se	Gothenburg
+O	GRU	br	São Paulo
+O	GUA	gt	Guatemala City
+O	GUM	gu	Hagatna
+O	GVA	ch	Geneva
+O	GYD	az	Baku
+O	GYE	ec	Guayaquil
+O	GYN	br	Goiania
+O	HAK	cn	Chengmai
+O	HAM	de	Hamburg
+O	HAN	vn	Hanoi
+O	HBA	au	Hobart
+O	HEL	fi	Helsinki
+O	HFA	il	Haifa
+O	HGH	cn	Shaoxing
+O	HKG	hk	Hong Kong
+O	HND	jp	Tokyo
+O	HNL	us	Honolulu
+O	HRE	zw	Harare
+O	HYD	in	Hyderabad
+O	HYN	cn	Taizhou
+O	IAD	us	Ashburn
+O	IAH	us	Houston
+O	ICN	kr	Seoul
+O	IND	us	Indianapolis
+O	ISB	pk	Islamabad
+O	IST	tr	Istanbul
+O	ISU	iq	Sulaymaniyah
+O	ITM	jp	Osaka
+O	IXC	in	Chandigarh
+O	JAI	in	“Jaipur”
+O	JAX	us	Jacksonville
+O	JDO	br	Juazeiro do Norte
+O	JED	sa	Jeddah
+O	JHB	my	Johor Bahru
+O	JIB	dj	Djibouti
+O	JNB	za	Johannesburg
+O	JOG	id	Yogyakarta
+O	JOI	br	Joinville
+O	JRG	in	Sambalpur
+O	JXG	cn	Jiaxing
+O	KBP	ua	Kyiv
+O	KCH	my	Kuching
+O	KEF	is	Reykjavík
+O	KGL	rw	Kigali
+O	KHH	tw	Kaohsiung
+O	KHI	pk	Karachi
+O	KHN	cn	Nanchang
+O	KIN	jm	Kingston
+O	KIV	md	Chișinău
+O	KIX	jp	Osaka
+O	KMG	cn	Kunming
+O	KNU	in	Kanpur
+O	KTM	np	Kathmandu
+O	KUL	my	Kuala Lumpur
+O	KWE	cn	Guiyang
+O	KWI	kw	Kuwait City
+O	LAD	ao	Luanda
+O	LAS	us	Las Vegas
+O	LAX	us	Los Angeles
+O	LCA	cy	Nicosia
+O	LED	ru	Saint Petersburg
+O	LHE	pk	Lahore
+O	LHR	gb	London
+O	LHW	cn	Lanzhou
+O	LIM	pe	Lima
+O	LIS	pt	Lisbon
+O	LJU	si	Ljubljana
+O	LLK	az	Astara
+O	LLW	mw	Lilongwe
+O	LOS	ng	Lagos
+O	LPB	bo	La Paz
+O	LUH	in	Ludhiana
+O	LUN	zm	Lusaka
+O	LUX	lu	Luxembourg City
+O	LYA	cn	Luoyang
+O	LYS	fr	Lyon
+O	MAA	in	Chennai
+O	MAD	es	Madrid
+O	MAN	gb	Manchester
+O	MAO	br	Manaus
+O	MBA	ke	Mombasa
+O	MCI	us	Kansas City
+O	MCT	om	Muscat
+O	MDE	co	Medellín
+O	MEL	au	Melbourne
+O	MEM	us	Memphis
+O	MEX	mx	Mexico City
+O	MFM	mo	Macau
+O	MIA	us	Miami
+O	MLA	mt	Valletta
+O	MLE	mv	Male
+O	MLG	id	Malang
+O	MNL	ph	Manila
+O	MPM	mz	Maputo
+O	MRS	fr	Marseille
+O	MRU	mu	Port Louis
+O	MSP	us	Minneapolis
+O	MSQ	by	Minsk
+O	MTY	mx	Monterrey
+O	MUC	de	Munich
+O	MXP	it	Milan
+O	NAG	in	Nagpur
+O	NBO	ke	Nairobi
+O	NJF	iq	Najaf
+O	NOU	nc	Noumea
+O	NQN	ar	Neuquen
+O	NQZ	kz	Astana
+O	NRT	jp	Tokyo
+O	NVT	br	Timbo
+O	OKA	jp	Naha
+O	OKC	us	Oklahoma City
+O	OMA	us	Omaha
+O	ORD	us	Chicago
+O	ORF	us	Norfolk
+O	ORN	dz	Oran
+O	OSL	no	Oslo
+O	OTP	ro	Bucharest
+O	OUA	bf	Ouagadougou
+O	PAT	in	Patna
+O	PBH	bt	Thimphu
+O	PBM	sr	Paramaribo
+O	PDX	us	Portland
+O	PER	au	Perth
+O	PHL	us	Philadelphia
+O	PHX	us	Phoenix
+O	PIT	us	Pittsburgh
+O	PKX	cn	Beijing
+O	PMO	it	Palermo
+O	PMW	br	Palmas
+O	PNH	kh	Phnom Penh
+O	PNQ	in	Pune
+O	POA	br	Porto Alegre
+O	POS	tt	Port of Spain
+O	PPT	pf	Tahiti
+O	PRG	cz	Prague
+O	PRN	xk	Prishtine
+O	PTY	pa	Panama City
+O	QRO	mx	Queretaro
+O	QWJ	br	Americana
+O	RAO	br	Ribeirao Preto
+O	RDU	us	Durham
+O	REC	br	Recife
+O	RIC	us	Richmond
+O	RIX	lv	Riga
+O	RMQ	tw	Taichung
+O	RUH	sa	Riyadh
+O	RUN	re	Saint-Denis
+O	SAN	us	San Diego
+O	SAP	hn	San Pedro Sula
+O	SAT	us	San Antonio
+O	SCL	cl	Santiago
+O	SDQ	do	Santo Domingo
+O	SEA	us	Seattle
+O	SEL	kr	Seoul
+O	SFO	us	San Francisco
+O	SGN	vn	Ho Chi Minh City
+O	SHA	cn	Shanghai
+O	SIN	sg	Singapore
+O	SJC	us	San Jose
+O	SJK	br	São José dos Campos
+O	SJO	cr	San José
+O	SJP	br	São José do Rio Preto
+O	SJU	pr	San Juan
+O	SJW	cn	Hengshui
+O	SKG	gr	Thessaloniki
+O	SKP	mk	Skopje
+O	SLC	us	Salt Lake City
+O	SMF	us	Sacramento
+O	SOD	br	Sorocaba
+O	SOF	bg	Sofia
+O	SSA	br	Salvador
+O	STI	do	Santiago de los Caballeros
+O	STL	us	St. Louis
+O	STR	de	Stuttgart
+O	SUV	fj	Suva
+O	SVO	ru	Moscow
+O	SYD	au	Sydney
+O	SZX	cn	Shenzhen
+O	TAO	cn	Qingdao
+O	TBS	ge	Tbilisi
+O	TEN	cn	Tongren
+O	TEZ	in	Nagaon
+O	TGU	hn	Tegucigalpa
+O	TIA	al	Tirana
+O	TLH	us	Tallahassee
+O	TLL	ee	Tallinn
+O	TLV	il	Tel Aviv
+O	TNA	cn	Jinan
+O	TNR	mg	Antananarivo
+O	TPA	us	Tampa
+O	TPE	tw	Taipei
+O	TUN	tn	Tunis
+O	TXL	de	Berlin
+O	TYN	cn	Yangquan
+O	UDI	br	Uberlandia
+O	UDR	in	Udaipur
+O	UIO	ec	Quito
+O	UKB	jp	Kobe
+O	ULN	mn	Ulaanbaatar
+O	URT	th	Surat Thani
+O	VCP	br	Campinas
+O	VIE	at	Vienna
+O	VIX	br	Vitoria
+O	VNO	lt	Vilnius
+O	VTE	la	Vientiane
+O	WAW	pl	Warsaw
+O	WDH	na	Windhoek
+O	WLG	nz	Wellington
+O	WRO	pl	Wroclaw
+O	WUH	cn	Wuhan
+O	XAP	br	Chapeco
+O	XFN	cn	Xiangyang
+O	XIY	cn	Baoji
+O	XNH	iq	Nasiriyah
+O	YHZ	ca	Halifax
+O	YUL	ca	Montréal
+O	YVR	ca	Vancouver
+O	YWG	ca	Winnipeg
+O	YXE	ca	Saskatoon
+O	YYC	ca	Calgary
+O	YYZ	ca	Toronto
+O	ZAG	hr	Zagreb
+O	ZDM	ps	Ramallah
+O	ZRH	ch	Zurich
+# Legacy colo aliases retained for historical CF-RAY values.
+O	BER	de	Berlin
+O	EDI	gb	Edinburgh
+O	LGW	gb	London

@@ -26,9 +26,10 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +48,11 @@ import com.mikasa.optimizer.core.ExportFormat
 import com.mikasa.optimizer.core.ExportOptions
 import com.mikasa.optimizer.core.ExportScope
 import com.mikasa.optimizer.core.MikasaEngineBridge
+import com.mikasa.optimizer.core.RegionCatalogSupport
+import com.mikasa.optimizer.core.RegionOptionItem
+import com.mikasa.optimizer.core.ResultFilter
+import com.mikasa.optimizer.core.ScanProgress
+import com.mikasa.optimizer.core.ScanResultItem
 import com.mikasa.optimizer.core.displayMessage
 import com.mikasa.optimizer.ui.components.EmptyState
 import com.mikasa.optimizer.ui.components.FieldLabel
@@ -63,21 +69,13 @@ import com.mikasa.optimizer.ui.components.WinSwitch
 import com.mikasa.optimizer.ui.components.WinTextField
 import com.mikasa.optimizer.ui.theme.Mikasa
 import kotlinx.coroutines.launch
-
-private val ExportRegions = listOf(
-    "hk" to "香港",
-    "tw" to "台湾",
-    "jp" to "日本",
-    "sg" to "新加坡",
-    "kr" to "韩国",
-    "fr" to "法国",
-    "us" to "美国",
-)
+import java.util.Locale
 
 private fun ExportScope.label(): String = when (this) {
-    ExportScope.SELECTED_REGIONS -> "所选地区"
+    ExportScope.SELECTED_REGIONS -> "指定地区"
     ExportScope.ALL_REGIONS -> "全部地区"
-    ExportScope.GLOBAL_AND_UNKNOWN -> "全球补充"
+    ExportScope.GLOBAL_REGIONS -> "全球其他"
+    ExportScope.UNKNOWN_REGIONS -> "未知地区"
 }
 
 @Composable
@@ -88,9 +86,12 @@ fun ExportScreen(
     val palette = Mikasa.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val progress: ScanProgress by bridge.observeScanProgress()
+        .collectAsState(initial = ScanProgress())
     var format by rememberSaveable { mutableStateOf(ExportFormat.TXT) }
     var exportScope by rememberSaveable { mutableStateOf(ExportScope.SELECTED_REGIONS) }
-    val regions = remember { mutableStateListOf("hk", "tw", "jp", "sg", "kr", "fr", "us") }
+    var selectedRegion by rememberSaveable { mutableStateOf("all") }
+    var storedResults by remember { mutableStateOf<List<ScanResultItem>>(emptyList()) }
     var minDownload by rememberSaveable { mutableStateOf("") }
     var maxLatency by rememberSaveable { mutableStateOf("") }
     var topPerRegion by rememberSaveable { mutableIntStateOf(0) }
@@ -101,6 +102,54 @@ fun ExportScreen(
     var previewText by remember { mutableStateOf("") }
     var pendingText by remember { mutableStateOf("") }
     var pendingName by remember { mutableStateOf("mikasa-results.txt") }
+
+    val preferredKeys = remember(bridge.preferredRegions, bridge.regionCatalog) {
+        bridge.preferredRegions
+            .ifEmpty { bridge.regionCatalog.take(RegionCatalogSupport.defaultPreferredKeys.size).map { it.key } }
+            .ifEmpty { RegionCatalogSupport.defaultPreferredKeys }
+    }
+    val preferredRegionItems = remember(preferredKeys, bridge.regionCatalog) {
+        preferredKeys.map { key ->
+            bridge.regionCatalog.firstOrNull { it.key == key }
+                ?: RegionOptionItem(
+                    key = key,
+                    name = bridge.regionLabel(key),
+                    flag = "🌐",
+                )
+        }
+    }
+    val extraRegions = remember(storedResults, preferredKeys, bridge.regionCatalog) {
+        val preferred = preferredKeys.toSet()
+        storedResults
+            .asSequence()
+            .filter { it.status.equals("passed", ignoreCase = true) }
+            .map { row -> row.region.trim().lowercase(Locale.US).ifBlank { "unknown" } }
+            .filter { key -> key.isNotBlank() && key != "global" && key != "unknown" && key !in preferred }
+            .distinct()
+            .map { key ->
+                key to (
+                    bridge.regionCatalog.firstOrNull { it.key == key }?.name
+                        ?: storedResults.firstOrNull {
+                            it.region.trim().equals(key, ignoreCase = true) &&
+                                it.regionName.isNotBlank() &&
+                                it.regionName != "未知地区"
+                        }?.regionName
+                        ?: bridge.regionLabel(key)
+                    )
+            }
+            .sortedWith(
+                compareBy<Pair<String, String>> { bridge.regionSortPosition(it.first) }
+                    .thenBy { it.first },
+            )
+            .toList()
+    }
+
+    LaunchedEffect(bridge, progress.phase, progress.passed) {
+        when (val result = bridge.getResults(ResultFilter())) {
+            is BridgeResult.Success -> storedResults = result.value
+            else -> storedResults = emptyList()
+        }
+    }
 
     val saver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
@@ -120,7 +169,7 @@ fun ExportScreen(
     fun options(): ExportOptions = ExportOptions(
         format = format,
         scope = exportScope,
-        regions = regions.toList(),
+        regions = if (selectedRegion == "all") emptyList() else listOf(selectedRegion),
         minDownloadMbps = minDownload.toDoubleOrNull() ?: 0.0,
         maxLatencyMs = maxLatency.toIntOrNull() ?: 0,
         topPerRegion = topPerRegion,
@@ -156,7 +205,7 @@ fun ExportScreen(
                     onClick = { format = ExportFormat.CSV },
                 )
             }
-            SectionTitle("导出范围", "支持七地区与全球补充")
+            SectionTitle("导出范围", "支持全部地区、全球其他国家与未知地区")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -172,21 +221,47 @@ fun ExportScreen(
                 }
             }
             if (exportScope == ExportScope.SELECTED_REGIONS) {
+                val selectableRegions = buildList {
+                    add("all" to "全部地区")
+                    preferredRegionItems.forEach { add(it.key to it.name) }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExportRegions.chunked(4).forEach { rowRegions ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    selectableRegions.chunked(4).forEach { rowRegions ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             rowRegions.forEach { (code, label) ->
                                 WinChip(
                                     text = label,
-                                    selected = regions.contains(code),
-                                    onClick = {
-                                        if (regions.contains(code)) {
-                                            regions.remove(code)
-                                        } else {
-                                            regions.add(code)
-                                        }
-                                    },
+                                    selected = selectedRegion == code,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { selectedRegion = code },
                                 )
+                            }
+                            repeat(4 - rowRegions.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (extraRegions.isNotEmpty()) {
+                        SectionTitle("全球已识别国家 / 地区", "${extraRegions.size} 个")
+                    }
+                    extraRegions.chunked(4).forEach { rowRegions ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowRegions.forEach { (code, label) ->
+                                WinChip(
+                                    text = label,
+                                    selected = selectedRegion == code,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { selectedRegion = code },
+                                )
+                            }
+                            repeat(4 - rowRegions.size) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }

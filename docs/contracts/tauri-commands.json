@@ -52,7 +52,7 @@
     {"name": "resume_scan", "params": ["state"]},
     {"name": "get_current_scan", "params": ["state"]},
     {"name": "get_results", "params": ["state", "scan_id", "region"]},
-    {"name": "retest_ip", "params": ["state", "ip", "port"]},
+    {"name": "retest_ip", "params": ["state", "ip", "port", "scan_id"]},
     {"name": "get_history", "params": ["state", "limit"]},
     {"name": "delete_scan", "params": ["state", "scan_id"]},
     {"name": "clear_history", "params": ["state", "scope"]},

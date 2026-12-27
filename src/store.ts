@@ -84,13 +84,15 @@ export const state = reactive({
   initError: '',
   settings: { ...defaultSettings } as AppSettings,
   regions: [] as RegionInfo[],
+  regionCatalog: [] as RegionInfo[],
   dashboard: { ...defaultDashboard } as DashboardData,
   sourceCounts: {} as Record<string, number>,
   sourceStats: [] as SourceOverview[],
   dataDir: '',
-  version: '1.1.3',
+  version: '1.2.0',
   network: null as NetworkInfo | null,
   networkLoading: false,
+  mobileNavOpen: false,
   activeView: 'overview' as ViewKey,
   selectedRegions: ['hk', 'tw', 'jp', 'sg', 'kr', 'fr', 'us'] as string[],
   enabledSources: [
@@ -112,6 +114,31 @@ export const state = reactive({
 
 let listenersReady = false
 let updateCheckPromise: Promise<UpdateCheckResult> | null = null
+let pendingLogs: ScanLogEntry[] = []
+let logFlushTimer: number | null = null
+
+function flushPendingLogs() {
+  if (logFlushTimer !== null) {
+    window.clearTimeout(logFlushTimer)
+    logFlushTimer = null
+  }
+  if (!pendingLogs.length) return
+  const batch = pendingLogs
+  pendingLogs = []
+  state.logs.push(...batch)
+  if (state.logs.length > 800) state.logs.splice(0, state.logs.length - 800)
+}
+
+function enqueueLog(entry: ScanLogEntry) {
+  pendingLogs.push(entry)
+  if (pendingLogs.length >= 120) {
+    flushPendingLogs()
+    return
+  }
+  if (logFlushTimer === null) {
+    logFlushTimer = window.setTimeout(flushPendingLogs, 60)
+  }
+}
 
 function emptyRegionStats(region: RegionInfo): RegionStats {
   return {
@@ -132,14 +159,39 @@ function emptyRegionStats(region: RegionInfo): RegionStats {
   }
 }
 
+export function regionInfoFor(key: string): RegionInfo | undefined {
+  const normalized = key.trim().toLowerCase()
+  return (
+    state.regionCatalog.find((region) => region.key === normalized) ||
+    state.regions.find((region) => region.key === normalized)
+  )
+}
+
+export function regionDisplayName(key: string): string {
+  const normalized = key.trim().toLowerCase()
+  if (normalized === 'all') return '全部地区'
+  if (normalized === 'global') return '全球其他地区'
+  if (normalized === 'unknown') return '未知地区'
+  return regionInfoFor(normalized)?.name || normalized.toUpperCase()
+}
+
+export function regionSortPosition(key: string): number {
+  const normalized = key.trim().toLowerCase()
+  const index = state.regionCatalog.findIndex((region) => region.key === normalized)
+  if (index >= 0) return index
+  if (normalized === 'global') return state.regionCatalog.length
+  if (normalized === 'unknown') return state.regionCatalog.length + 1
+  return state.regionCatalog.length + 2
+}
+
 export function regionStatsFor(key: string): RegionStats {
   const fromScan = state.scan?.regionStats?.find((r) => r.key === key)
   if (fromScan) return fromScan
   const fromDashboard = state.dashboard.regionStats?.find((r) => r.key === key)
   if (fromDashboard) return fromDashboard
-  const region = state.regions.find((r) => r.key === key)
+  const region = regionInfoFor(key)
   return region ? emptyRegionStats(region) : {
-    key, name: key, flag: '🌐', candidates: 0, tcpOk: 0, httpsOk: 0, coloOk: 0,
+    key, name: regionDisplayName(key), flag: key === 'unknown' ? '❓' : '🌐', candidates: 0, tcpOk: 0, httpsOk: 0, coloOk: 0,
     latencyOk: 0, downloadOk: 0, speedOk: 0, finalCount: 0, avgLatency: 0, avgSpeed: 0,
     latencyEliminated: 0,
   }
@@ -152,6 +204,7 @@ export async function initApp() {
     const data = await api.bootstrap()
     state.settings = data.settings
     state.regions = data.regions
+    state.regionCatalog = data.regionCatalog?.length ? data.regionCatalog : data.regions
     state.dashboard = data.dashboard
     state.sourceCounts = data.sourceCounts || {}
     state.sourceStats = data.sourceStats || []
@@ -183,10 +236,10 @@ export async function attachListeners() {
     state.scan = event.payload
   })
   await listen<ScanLogEntry>('scan-log', (event) => {
-    state.logs.push(event.payload)
-    if (state.logs.length > 800) state.logs.splice(0, state.logs.length - 800)
+    enqueueLog(event.payload)
   })
   await listen<{ scanId: string; status: string; count: number; error?: string }>('scan-finished', async (event) => {
+    flushPendingLogs()
     if (state.scan && state.scan.scanId === event.payload.scanId) {
       state.scan.status = event.payload.status
       state.scan.finishedAt = new Date().toISOString()
@@ -213,7 +266,7 @@ export async function refreshNetwork(force = true) {
 
 export async function checkForUpdates(options: { silent?: boolean } = {}) {
   if (!isTauri()) {
-    if (!options.silent) throw new Error('请在桌面应用中检查更新')
+    if (!options.silent) throw new Error('请在应用内检查更新')
     return null
   }
   let pending = updateCheckPromise
@@ -288,9 +341,14 @@ export function buildScanRequest(): ScanRequest {
 }
 
 export async function startScan() {
-  if (!isTauri()) throw new Error('请在桌面应用中运行扫描')
+  if (!isTauri()) throw new Error('请在应用内运行扫描')
   const id = await api.startScan(buildScanRequest())
   state.selectedScanId = id
+  if (logFlushTimer !== null) {
+    window.clearTimeout(logFlushTimer)
+    logFlushTimer = null
+  }
+  pendingLogs = []
   state.logs = []
   state.scan = {
     scanId: id,

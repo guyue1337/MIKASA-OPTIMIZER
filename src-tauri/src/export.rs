@@ -284,6 +284,12 @@ fn core_scan_results(results: &[ScanResult]) -> Vec<mikasa_core::models::ScanRes
             source: result.source.clone(),
             status: result.status.clone(),
             tested_at: result.tested_at.clone(),
+            download_stability: result.download_stability,
+            retested_at: result.retested_at.clone(),
+            previous_speed_mb_s: result.previous_speed_mb_s,
+            speed_delta_pct: result.speed_delta_pct,
+            retest_status: result.retest_status.clone(),
+            retest_count: result.retest_count,
         })
         .collect()
 }
@@ -403,6 +409,12 @@ mod tests {
             source: "CM IP 库".into(),
             status: "passed".into(),
             tested_at: "2026-11-23 21:00:00".into(),
+            download_stability: 0.0,
+            retested_at: String::new(),
+            previous_speed_mb_s: None,
+            speed_delta_pct: None,
+            retest_status: String::new(),
+            retest_count: 0,
         }
     }
 
@@ -604,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn github_files_include_global_and_unknown_partitions() {
+    fn github_files_split_actual_countries_and_unknown() {
         let (conn, path) = temp_db();
         seed(&conn);
         seed_other_regions(&conn);
@@ -614,17 +626,18 @@ mod tests {
         };
 
         let split = build_github_files(&conn, &options, true).unwrap();
-        let global = split
+        let de = split
             .iter()
-            .find(|file| file.name == "GLOBAL/all.txt")
+            .find(|file| file.name == "DE/all.txt")
             .unwrap();
         let unknown = split
             .iter()
             .find(|file| file.name == "UNKNOWN/all.txt")
             .unwrap();
-        assert!(global.content.contains("198.51.100.11:443"));
-        assert!(!global.content.contains("198.51.100.12:443"));
+        assert!(de.content.contains("198.51.100.11:443"));
+        assert!(!de.content.contains("198.51.100.12:443"));
         assert!(unknown.content.contains("198.51.100.12:443"));
+        assert!(!split.iter().any(|file| file.name == "GLOBAL/all.txt"));
         let _ = std::fs::remove_file(path);
     }
 

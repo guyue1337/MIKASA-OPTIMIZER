@@ -6,14 +6,18 @@ use mikasa_core::export::{
 };
 use mikasa_core::models::{AppSettings, Candidate, ExportOptions, ScanRequest, ScanResult};
 use mikasa_core::region::{
-    colo_city, effective_region_group, node_display_name, region_flag, region_for_any_colo,
-    region_name, REGION_ORDER,
+    all_region_options, candidate_region_for_scheduling, colo_city, effective_region_group,
+    node_display_name, region_for_any_colo, region_name, region_sort_position, REGION_ORDER,
 };
-use mikasa_core::scan::{select_download_candidates, DownloadCandidateRef, ScanControl};
+use mikasa_core::scan::{
+    https_probe_concurrency, select_download_candidates, stability_probe_concurrency,
+    DownloadCandidateRef, ScanControl,
+};
 use mikasa_core::score_for;
 use mikasa_core::speed_source;
 use mikasa_core::speedtest::{self, DownloadProbe, LatencyProbe, TraceProbe};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,6 +51,32 @@ pub struct ScanResultDto {
     pub tested_at: String,
     pub rank: u32,
     pub score: f64,
+    pub download_stability: f64,
+    pub retested_at: String,
+    pub previous_speed_mb_s: Option<f64>,
+    pub speed_delta_pct: Option<f64>,
+    pub retest_status: String,
+    pub retest_count: u32,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct TestRoundDto {
+    pub phase: String,
+    pub round: u32,
+    pub latency_ms: Option<f64>,
+    pub speed_mb_s: Option<f64>,
+    pub ok: bool,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct RetestOutcomeDto {
+    pub ok: bool,
+    pub message: String,
+    pub tcp_ok: bool,
+    pub colo: String,
+    pub result: Option<ScanResultDto>,
+    pub rounds: Vec<TestRoundDto>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, uniffi::Record)]
@@ -176,14 +206,18 @@ impl MikasaEngine {
         let seeds = parse_candidate_text(&text, port, &source, &region);
         let now = now_text();
         let mut state = self.lock_state()?;
+        let mut index: HashMap<(String, u16), usize> = state
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(position, candidate)| ((candidate.ip.clone(), candidate.port), position))
+            .collect();
         let mut added = 0u32;
         let mut duplicates = 0u32;
         for seed in seeds {
-            if let Some(existing) = state
-                .candidates
-                .iter_mut()
-                .find(|candidate| candidate.ip == seed.ip && candidate.port == seed.port)
-            {
+            let key = (seed.ip.clone(), seed.port);
+            if let Some(&position) = index.get(&key) {
+                let existing = &mut state.candidates[position];
                 duplicates += 1;
                 existing.last_seen = now.clone();
                 if !existing.sources.iter().any(|value| value == &seed.source) {
@@ -194,6 +228,7 @@ impl MikasaEngine {
                 }
                 continue;
             }
+            let position = state.candidates.len();
             state.candidates.push(EngineCandidate {
                 ip: seed.ip,
                 port: seed.port,
@@ -206,6 +241,7 @@ impl MikasaEngine {
                 last_speed_mb_s: None,
                 last_status: String::new(),
             });
+            index.insert(key, position);
             added += 1;
         }
         let total = state.candidates.len() as u32;
@@ -271,6 +307,140 @@ impl MikasaEngine {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         Ok(rows.into_iter().map(|(_, row)| row).collect())
+    }
+
+    pub fn retest_result(
+        &self,
+        ip: String,
+        port: u16,
+    ) -> Result<RetestOutcomeDto, FfiError> {
+        if port == 0 {
+            return Err(FfiError::Validation {
+                detail: "端口必须大于 0".to_string(),
+            });
+        }
+        let parsed = speedtest::parse_ip(ip.trim()).map_err(|error| FfiError::Validation {
+            detail: format!("IP 无效: {error}"),
+        })?;
+        let (settings, existing) = {
+            let state = self.lock_state()?;
+            let existing = state
+                .results
+                .iter()
+                .rev()
+                .find(|row| row.ip == ip.trim() && row.port == port)
+                .cloned()
+                .ok_or_else(|| FfiError::NotFound {
+                    detail: "未找到该 IP 的优选结果，请先完成一轮扫描".to_string(),
+                })?;
+            (state.settings.clone(), existing)
+        };
+        let previous_speed = if existing.speed_mb_s > 0.0 {
+            Some(existing.speed_mb_s)
+        } else {
+            existing.previous_speed_mb_s
+        };
+        let measurement = self.runtime.block_on(async {
+            let (primary_url, backup_url) = resolve_download_urls(&settings, None).await;
+            mikasa_core::retest::retest_endpoint(
+                parsed,
+                port,
+                &settings,
+                &primary_url,
+                &backup_url,
+                previous_speed,
+            )
+            .await
+        });
+        let tested_at = now_text();
+        let updated =
+            mikasa_core::retest::apply_measurement_to_result(&existing, &measurement, tested_at);
+        let score = score_for(
+            updated.speed_mb_s,
+            updated.latency,
+            updated.loss,
+            settings.speed_limit_mb_s,
+        );
+        {
+            let mut state = self.lock_state()?;
+            let index = state
+                .results
+                .iter()
+                .rposition(|row| {
+                    row.scan_id == updated.scan_id && row.ip == updated.ip && row.port == updated.port
+                })
+                .ok_or_else(|| FfiError::NotFound {
+                    detail: "复测期间结果已被删除，请重新加载排名".to_string(),
+                })?;
+            state.results[index] = updated.clone();
+            if let Some(candidate) = state
+                .candidates
+                .iter_mut()
+                .find(|candidate| candidate.ip == updated.ip && candidate.port == updated.port)
+            {
+                candidate.last_colo = updated.colo.clone();
+                candidate.last_latency = Some(updated.latency);
+                candidate.last_speed_mb_s = Some(updated.speed_mb_s);
+                candidate.last_status = updated.status.clone();
+                candidate.last_seen = updated.tested_at.clone();
+            }
+            let passed_count = state
+                .results
+                .iter()
+                .filter(|row| row.scan_id == updated.scan_id && row.status == "passed")
+                .count();
+            let avg_latency = if passed_count == 0 {
+                0.0
+            } else {
+                state
+                    .results
+                    .iter()
+                    .filter(|row| row.scan_id == updated.scan_id && row.status == "passed")
+                    .map(|row| row.latency)
+                    .sum::<f64>()
+                    / passed_count as f64
+            };
+            let avg_speed = if passed_count == 0 {
+                0.0
+            } else {
+                state
+                    .results
+                    .iter()
+                    .filter(|row| row.scan_id == updated.scan_id && row.status == "passed")
+                    .map(|row| row.speed_mb_s)
+                    .sum::<f64>()
+                    / passed_count as f64
+            };
+            if let Some(history) = state
+                .history
+                .iter_mut()
+                .find(|row| row.scan_id == updated.scan_id)
+            {
+                history.passed = passed_count as u32;
+                history.avg_latency_ms = avg_latency;
+                history.avg_speed_mb_s = avg_speed;
+            }
+            state.persist();
+        }
+        Ok(RetestOutcomeDto {
+            ok: measurement.ok,
+            message: measurement.message,
+            tcp_ok: measurement.tcp_ok,
+            colo: updated.colo.clone(),
+            result: Some(result_to_dto(&updated, score)),
+            rounds: measurement
+                .rounds
+                .iter()
+                .map(|round| TestRoundDto {
+                    phase: round.phase.clone(),
+                    round: round.round as u32,
+                    latency_ms: round.latency_ms,
+                    speed_mb_s: round.speed_mb_s,
+                    ok: round.ok,
+                    message: round.message.clone(),
+                })
+                .collect(),
+        })
     }
 
     pub fn history(&self) -> Result<Vec<HistoryDto>, FfiError> {
@@ -556,7 +726,7 @@ impl MikasaEngine {
         progress.passed = 0;
         progress.message = "正在验证 HTTPS 与 Cloudflare colo".to_string();
         emit_progress(&observer, &progress);
-        let probe_conc = (request.concurrency / 8).clamp(1, 10);
+        let probe_conc = https_probe_concurrency(request.concurrency);
         let cancel_for_probe = control.cancellation_flag();
         let pause_for_probe = control.paused_flag();
         let https_timeout = settings.https_timeout_ms;
@@ -582,38 +752,20 @@ impl MikasaEngine {
                         )
                     }
                 };
-                let trace = match tokio::select! {
+                let combined = match tokio::select! {
                     biased;
                     _ = wait_cancelled_flag(cancellation.clone()) => None,
-                    result = speedtest::trace_probe(ip, candidate.port, https_timeout) => Some(result),
-                } {
-                    Some(result) => result,
-                    None => {
-                        return (
-                            candidate,
-                            TraceProbe::default(),
-                            LatencyProbe::default(),
-                        )
-                    }
-                };
-                if !trace.ok {
-                    return (candidate, trace, LatencyProbe::default());
-                }
-                let latency = match tokio::select! {
-                    biased;
-                    _ = wait_cancelled_flag(cancellation) => None,
-                    result = speedtest::real_ping_probe_with_initial(
+                    result = speedtest::trace_and_real_ping_probe(
                         ip,
                         candidate.port,
                         rounds,
                         https_timeout,
-                        Some(trace.elapsed_ms),
                     ) => Some(result),
                 } {
                     Some(result) => result,
-                    None => LatencyProbe::default(),
+                    None => return (candidate, TraceProbe::default(), LatencyProbe::default()),
                 };
-                (candidate, trace, latency)
+                (candidate, combined.trace, combined.latency)
             }
         }))
         .buffer_unordered(probe_conc);
@@ -960,14 +1112,19 @@ impl MikasaEngine {
                 std::collections::HashMap::new();
             let mut stability_regions: Vec<String> = Vec::new();
             for (index, item) in verified.iter().enumerate() {
-                if item.download.as_ref().map(|probe| probe.ok).unwrap_or(false) {
-                    if !stability_regions
-                        .iter()
-                        .any(|key| key == &item.region)
-                    {
+                if item
+                    .download
+                    .as_ref()
+                    .map(|probe| probe.ok)
+                    .unwrap_or(false)
+                {
+                    if !stability_regions.iter().any(|key| key == &item.region) {
                         stability_regions.push(item.region.clone());
                     }
-                    by_region.entry(item.region.clone()).or_default().push(index);
+                    by_region
+                        .entry(item.region.clone())
+                        .or_default()
+                        .push(index);
                 }
             }
             let mut stability_jobs: Vec<usize> = Vec::new();
@@ -1001,58 +1158,55 @@ impl MikasaEngine {
                 emit_progress(&observer, &progress);
                 // 每个复测轮次执行 2 次真实 HTTPS 请求（参考 v2rayN RealPing
                 // 的双请求取样节奏），并直接以真实请求成功率计算稳定性。
-                let stability_attempts = request
-                    .stability_rounds
-                    .clamp(1, 5)
-                    .saturating_mul(2);
-                let stability_conc = ((request.concurrency / 10) as usize).clamp(1, 6);
+                let stability_attempts = request.stability_rounds.clamp(1, 5).saturating_mul(2);
+                let stability_conc = stability_probe_concurrency(request.concurrency);
                 let snapshot = verified.clone();
                 let cancel_for_stability = control.cancellation_flag();
                 let pause_for_stability = control.paused_flag();
-                let mut stability_stream = stream::iter(stability_jobs.into_iter().map(move |index| {
-                    let item = snapshot[index].clone();
-                    let cancellation = cancel_for_stability.clone();
-                    let paused = pause_for_stability.clone();
-                    async move {
-                        if wait_while_paused_flag(&paused, &cancellation).await {
-                            return (index, 0.0);
+                let mut stability_stream =
+                    stream::iter(stability_jobs.into_iter().map(move |index| {
+                        let item = snapshot[index].clone();
+                        let cancellation = cancel_for_stability.clone();
+                        let paused = pause_for_stability.clone();
+                        async move {
+                            if wait_while_paused_flag(&paused, &cancellation).await {
+                                return (index, 0.0);
+                            }
+                            let ip = match speedtest::parse_ip(&item.candidate.ip) {
+                                Ok(ip) => ip,
+                                Err(_) => return (index, 0.0),
+                            };
+                            let probe = match tokio::select! {
+                                biased;
+                                _ = wait_cancelled_flag(cancellation) => None,
+                                result = speedtest::real_ping_probe_expecting_colo(
+                                    ip,
+                                    item.candidate.port,
+                                    stability_attempts,
+                                    https_timeout,
+                                    &item.trace.colo,
+                                ) => Some(result),
+                            } {
+                                Some(result) => result,
+                                None => return (index, 0.0),
+                            };
+                            (
+                                index,
+                                probe.success as f64 / probe.attempts.max(1) as f64 * 100.0,
+                            )
                         }
-                        let ip = match speedtest::parse_ip(&item.candidate.ip) {
-                            Ok(ip) => ip,
-                            Err(_) => return (index, 0.0),
-                        };
-                        let probe = match tokio::select! {
-                            biased;
-                            _ = wait_cancelled_flag(cancellation) => None,
-                            result = speedtest::real_ping_probe(
-                                ip,
-                                item.candidate.port,
-                                stability_attempts,
-                                https_timeout,
-                            ) => Some(result),
-                        } {
-                            Some(result) => result,
-                            None => return (index, 0.0),
-                        };
-                        (
-                            index,
-                            probe.success as f64 / probe.attempts.max(1) as f64 * 100.0,
-                        )
-                    }
-                }))
-                .buffer_unordered(stability_conc);
+                    }))
+                    .buffer_unordered(stability_conc);
                 let mut stability_done = 0usize;
                 let cancel_for_stability_loop = control.cancellation_flag();
                 loop {
-                    let (index, stability) = match next_or_cancel(
-                        &mut stability_stream,
-                        &cancel_for_stability_loop,
-                    )
-                    .await
-                    {
-                        NextOrCancel::Item(item) => item,
-                        NextOrCancel::Cancelled | NextOrCancel::Ended => break,
-                    };
+                    let (index, stability) =
+                        match next_or_cancel(&mut stability_stream, &cancel_for_stability_loop)
+                            .await
+                        {
+                            NextOrCancel::Item(item) => item,
+                            NextOrCancel::Cancelled | NextOrCancel::Ended => break,
+                        };
                     stability_done += 1;
                     verified[index].stability = stability;
                     progress.total = total_stability as u64;
@@ -1197,6 +1351,12 @@ impl MikasaEngine {
                     source: item.candidate.sources.join("/"),
                     status: status.to_string(),
                     tested_at: now_text(),
+                    download_stability: 0.0,
+                    retested_at: String::new(),
+                    previous_speed_mb_s: None,
+                    speed_delta_pct: None,
+                    retest_status: "fresh".to_string(),
+                    retest_count: 0,
                 });
             }
         }
@@ -1370,8 +1530,11 @@ impl EngineState {
         let candidates = read_json::<Vec<EngineCandidate>>(&data_dir.join("candidates.json"))
             .filter(|rows| !rows.is_empty())
             .unwrap_or_else(|| migrate_candidate_file(&data_dir));
-        let results =
+        let mut results =
             read_json::<Vec<ScanResult>>(&data_dir.join("results.json")).unwrap_or_default();
+        for result in &mut results {
+            normalize_legacy_result_region(result);
+        }
         let history =
             read_json::<Vec<HistoryDto>>(&data_dir.join("history.json")).unwrap_or_default();
         Self {
@@ -1401,6 +1564,20 @@ fn migrate_candidate_file(data_dir: &Path) -> Vec<EngineCandidate> {
     Vec::new()
 }
 
+fn normalize_legacy_result_region(result: &mut ScanResult) {
+    let stored = result.region.trim().to_ascii_lowercase();
+    if !(stored.is_empty() || stored == "unknown" || stored == "global")
+        || result.colo.trim().is_empty()
+    {
+        return;
+    }
+    let Some(mapped) = region_for_any_colo(&result.colo).filter(|key| *key != "unknown") else {
+        return;
+    };
+    result.region = mapped.to_string();
+    result.region_name = node_display_name(mapped, &result.colo);
+}
+
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
@@ -1416,7 +1593,8 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
 }
 
 fn select_scan_candidates(state: &EngineState, request: &ScanRequest) -> Vec<EngineCandidate> {
-    let mut pool: Vec<&EngineCandidate> = state
+    let selected = selected_regions(request);
+    let pool: Vec<EngineCandidate> = state
         .candidates
         .iter()
         .filter(|candidate| {
@@ -1426,21 +1604,167 @@ fn select_scan_candidates(state: &EngineState, request: &ScanRequest) -> Vec<Eng
                     .iter()
                     .any(|source| request.source_filter.iter().any(|filter| filter == source))
         })
+        .cloned()
         .collect();
-    pool.sort_by(
-        |left, right| match (left.last_latency, right.last_latency) {
-            (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        },
-    );
+    if pool.is_empty() {
+        return Vec::new();
+    }
     let limit = if request.max_candidates == 0 {
         pool.len()
     } else {
-        request.max_candidates
+        request.max_candidates.min(pool.len())
     };
-    pool.into_iter().take(limit).cloned().collect()
+    if limit == 0 {
+        return Vec::new();
+    }
+
+    fn history_score(candidate: &EngineCandidate) -> f64 {
+        let speed = candidate.last_speed_mb_s.unwrap_or(0.0).clamp(0.0, 50.0);
+        let latency = candidate
+            .last_latency
+            .map(|value| (1500.0 - value).clamp(0.0, 1500.0) / 15.0)
+            .unwrap_or(0.0);
+        let tier = if speed > 0.0 {
+            1000.0
+        } else if latency > 0.0
+            && matches!(
+                candidate.last_status.as_str(),
+                "latency_ok" | "latency_below" | "download_failed"
+            )
+        {
+            600.0
+        } else if candidate.last_status.is_empty() || candidate.last_status == "never" {
+            400.0
+        } else if matches!(
+            candidate.last_status.as_str(),
+            "tcp_failed" | "https_failed" | "latency_failed" | "colo_unmatched"
+        ) {
+            100.0
+        } else {
+            300.0
+        };
+        tier + speed * 30.0 + latency
+    }
+
+    fn sort_best_first(items: &mut [EngineCandidate]) {
+        items.sort_by(|left, right| {
+            history_score(right)
+                .partial_cmp(&history_score(left))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| right.last_seen.cmp(&left.last_seen))
+        });
+    }
+
+    let mut groups: HashMap<String, Vec<EngineCandidate>> = HashMap::new();
+    let mut group_order = selected.clone();
+    group_order.push("__unlabeled".to_string());
+    group_order.push("__other".to_string());
+    for candidate in pool {
+        let country = candidate_region_for_scheduling(
+            &candidate.initial_region,
+            &candidate.last_colo,
+        );
+        let key = if selected
+            .iter()
+            .any(|region| region.eq_ignore_ascii_case(&country))
+        {
+            country
+        } else if country.is_empty() {
+            "__unlabeled".to_string()
+        } else {
+            "__other".to_string()
+        };
+        groups.entry(key).or_default().push(candidate);
+    }
+
+    let group_count = groups.len().max(1);
+    let per_group_share = (limit / group_count).max(1);
+    let base_quota = (request.per_region_top.max(1) * 2)
+        .min(per_group_share)
+        .max(1);
+    let other_quota = (limit / 6).clamp(60, 240).min(limit / 2).max(1);
+    let preferred_budget = limit.saturating_sub(other_quota);
+    let mut chosen: Vec<EngineCandidate> = Vec::with_capacity(limit);
+    let mut leftovers: Vec<EngineCandidate> = Vec::new();
+    for key in &group_order {
+        let Some(mut group) = groups.remove(key) else {
+            continue;
+        };
+        sort_best_first(&mut group);
+        let quota = if key == "__other" {
+            other_quota
+        } else {
+            base_quota
+        };
+        let budget = if key == "__other" {
+            limit.saturating_sub(chosen.len())
+        } else {
+            preferred_budget.saturating_sub(chosen.len())
+        };
+        let take = quota.min(group.len()).min(budget);
+        if key == "__other" && take > 0 {
+            let mut by_country: HashMap<String, Vec<EngineCandidate>> = HashMap::new();
+            let mut country_order: Vec<String> = Vec::new();
+            for candidate in group {
+                let country = candidate_region_for_scheduling(
+                    &candidate.initial_region,
+                    &candidate.last_colo,
+                );
+                let country = if country.is_empty() {
+                    "__unknown".to_string()
+                } else {
+                    country
+                };
+                if !by_country.contains_key(&country) {
+                    country_order.push(country.clone());
+                }
+                by_country.entry(country).or_default().push(candidate);
+            }
+            country_order.sort_by(|left, right| {
+                region_sort_position(left)
+                    .cmp(&region_sort_position(right))
+                    .then_with(|| left.cmp(right))
+            });
+            for rows in by_country.values_mut() {
+                sort_best_first(rows);
+                rows.reverse();
+            }
+            let mut picked = Vec::with_capacity(take);
+            while picked.len() < take {
+                let mut progressed = false;
+                for country in &country_order {
+                    if picked.len() >= take {
+                        break;
+                    }
+                    if let Some(candidate) =
+                        by_country.get_mut(country).and_then(|rows| rows.pop())
+                    {
+                        picked.push(candidate);
+                        progressed = true;
+                    }
+                }
+                if !progressed {
+                    break;
+                }
+            }
+            for country in country_order {
+                if let Some(rows) = by_country.remove(&country) {
+                    leftovers.extend(rows);
+                }
+            }
+            chosen.extend(picked);
+            continue;
+        }
+        chosen.extend(group.drain(..take));
+        leftovers.extend(group);
+    }
+    sort_best_first(&mut leftovers);
+    if chosen.len() < limit {
+        let remaining = limit - chosen.len();
+        chosen.extend(leftovers.into_iter().take(remaining));
+    }
+    chosen.truncate(limit);
+    chosen
 }
 
 async fn resolve_download_urls(
@@ -1472,8 +1796,7 @@ async fn resolve_download_urls(
         settings.backup_download_url.clone()
     };
     let backup = if backup.trim().is_empty() || backup == primary {
-        if settings.backup_download_url.trim().is_empty()
-            || settings.backup_download_url == primary
+        if settings.backup_download_url.trim().is_empty() || settings.backup_download_url == primary
         {
             String::new()
         } else {
@@ -1630,6 +1953,12 @@ fn result_to_dto(result: &ScanResult, score: f64) -> ScanResultDto {
         tested_at: result.tested_at.clone(),
         rank: result.rank as u32,
         score,
+        download_stability: result.download_stability,
+        retested_at: result.retested_at.clone(),
+        previous_speed_mb_s: result.previous_speed_mb_s,
+        speed_delta_pct: result.speed_delta_pct,
+        retest_status: result.retest_status.clone(),
+        retest_count: result.retest_count as u32,
     }
 }
 
@@ -1691,8 +2020,189 @@ fn unix_millis() -> u64 {
 }
 
 pub fn region_catalog() -> Vec<String> {
-    REGION_ORDER
-        .iter()
-        .map(|key| format!("{}|{}|{}", key, region_name(key), region_flag(key)))
+    all_region_options()
+        .into_iter()
+        .map(|region| format!("{}|{}|{}", region.key, region.name, region.flag))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn legacy_result(region: &str, colo: &str) -> ScanResult {
+        ScanResult {
+            id: 1,
+            scan_id: "scan-legacy".to_string(),
+            rank: 1,
+            ip: "198.51.100.20".to_string(),
+            port: 443,
+            region: region.to_string(),
+            region_name: region.to_string(),
+            colo: colo.to_string(),
+            latency: 55.0,
+            jitter: 3.0,
+            speed_mb_s: 9.0,
+            speed_mbps: 72.0,
+            loss: 0.0,
+            stability: 100.0,
+            source: "test".to_string(),
+            status: "passed".to_string(),
+            tested_at: "2026-12-27 00:00:00".to_string(),
+            download_stability: 100.0,
+            retested_at: String::new(),
+            previous_speed_mb_s: None,
+            speed_delta_pct: None,
+            retest_status: String::new(),
+            retest_count: 0,
+        }
+    }
+
+    #[test]
+    fn loaded_legacy_groups_recover_real_country_from_colo() {
+        let mut unknown = legacy_result("unknown", "VNO");
+        normalize_legacy_result_region(&mut unknown);
+        assert_eq!(unknown.region, "lt");
+        assert!(unknown.region_name.contains("立陶宛"));
+
+        let mut global = legacy_result("global", "NQZ");
+        normalize_legacy_result_region(&mut global);
+        assert_eq!(global.region, "kz");
+        assert!(global.region_name.contains("哈萨克斯坦"));
+
+        let mut known = legacy_result("jp", "LAX");
+        normalize_legacy_result_region(&mut known);
+        assert_eq!(known.region, "jp");
+    }
+
+    fn scheduling_candidate(
+        ip: &str,
+        initial_region: &str,
+        last_colo: &str,
+        status: &str,
+        latency: Option<f64>,
+        speed: Option<f64>,
+    ) -> EngineCandidate {
+        EngineCandidate {
+            ip: ip.to_string(),
+            port: 443,
+            sources: vec!["test".to_string()],
+            initial_region: initial_region.to_string(),
+            first_seen: "2026-12-27 00:00:00".to_string(),
+            last_seen: "2026-12-27 00:00:00".to_string(),
+            last_colo: last_colo.to_string(),
+            last_latency: latency,
+            last_speed_mb_s: speed,
+            last_status: status.to_string(),
+        }
+    }
+
+    #[test]
+    fn scan_window_rotates_unresolved_candidates_by_real_colo_country() {
+        let mut candidates: Vec<EngineCandidate> = (1..=20)
+            .map(|index| {
+                scheduling_candidate(
+                    &format!("198.51.100.{index}"),
+                    "unknown",
+                    "FRA",
+                    "passed",
+                    Some(12.0),
+                    Some(90.0),
+                )
+            })
+            .collect();
+        candidates.push(scheduling_candidate(
+            "203.0.113.1",
+            "unknown",
+            "GRU",
+            "never",
+            None,
+            None,
+        ));
+        candidates.push(scheduling_candidate(
+            "203.0.113.2",
+            "global",
+            "NRT",
+            "never",
+            None,
+            None,
+        ));
+        let state = EngineState {
+            data_dir: PathBuf::from("."),
+            settings: AppSettings::default(),
+            candidates,
+            results: Vec::new(),
+            history: Vec::new(),
+        };
+        let request = ScanRequest {
+            regions: vec!["hk".to_string()],
+            per_region_top: 2,
+            download_top_per_region: 1,
+            port: 443,
+            concurrency: 16,
+            latency_limit_ms: 1500.0,
+            speed_limit_mb_s: 1.0,
+            download_seconds: 5,
+            min_download_bytes: 1024,
+            latency_rounds: 3,
+            stability_rounds: 4,
+            download_threads: 1,
+            smart_supplement: true,
+            max_candidates: 10,
+            source_filter: Vec::new(),
+            download_url: None,
+        };
+
+        let selected = select_scan_candidates(&state, &request);
+
+        assert_eq!(selected.len(), 10);
+        assert!(selected.iter().any(|candidate| candidate.last_colo == "GRU"));
+        assert!(selected.iter().any(|candidate| candidate.last_colo == "NRT"));
+        assert!(selected.iter().any(|candidate| candidate.last_colo == "FRA"));
+    }
+
+    #[test]
+    fn bulk_import_merges_twelve_thousand_candidates_in_linear_pass() {
+        let dir =
+            std::env::temp_dir().join(format!("mikasa-ffi-import-bench-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = MikasaEngine::new(dir.to_string_lossy().to_string());
+        let mut text = String::with_capacity(12_000 * 15);
+        for index in 0..12_000usize {
+            let second = (index / 65_536) % 256;
+            let third = (index / 256) % 256;
+            let fourth = index % 256;
+            text.push_str(&format!("11.{second}.{third}.{fourth}\n"));
+        }
+
+        let started = Instant::now();
+        let first = engine
+            .import_text(
+                text.clone(),
+                443,
+                Some("unknown".to_string()),
+                "bulk-a".to_string(),
+            )
+            .expect("first bulk import");
+        let elapsed = started.elapsed();
+        assert_eq!(first.added, 12_000);
+        assert_eq!(first.duplicates, 0);
+        assert_eq!(first.total, 12_000);
+
+        let second = engine
+            .import_text(text, 443, Some("unknown".to_string()), "bulk-b".to_string())
+            .expect("second bulk import");
+        assert_eq!(second.added, 0);
+        assert_eq!(second.duplicates, 12_000);
+        assert_eq!(second.total, 12_000);
+        let state = engine.lock_state().expect("lock state");
+        assert!(state
+            .candidates
+            .iter()
+            .all(|candidate| candidate.sources == vec!["bulk-a", "bulk-b"]));
+        drop(state);
+        eprintln!("12k import elapsed: {elapsed:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

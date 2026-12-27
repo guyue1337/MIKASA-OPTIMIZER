@@ -4,7 +4,8 @@ import { useMessage } from 'naive-ui'
 import { open } from '@tauri-apps/plugin-dialog'
 import { Clock3, Database, Download, RefreshCw, Trash2, History, RotateCcw, Save } from '@lucide/vue'
 import { api, isTauri } from '../api'
-import { state } from '../store'
+import { isIOS } from '../platform'
+import { regionDisplayName, state } from '../store'
 import type { ScanHistoryRow } from '../types'
 
 const message = useMessage()
@@ -18,7 +19,9 @@ function selectRow(row: ScanHistoryRow) {
 
 function regionSummary(regions?: string[]) {
   if (!regions?.length) return '—'
-  return Array.from(new Set(regions.filter(Boolean))).join(' · ')
+  return Array.from(new Set(regions.filter(Boolean)))
+    .map((key) => regionDisplayName(key))
+    .join(' · ')
 }
 
 async function load() {
@@ -54,14 +57,16 @@ async function clearAll() {
 
 async function backup() {
   let directory: string | undefined
-  if (isTauri()) {
+  if (isTauri() && !isIOS) {
     const selected = await open({ directory: true, multiple: false })
     if (!selected || Array.isArray(selected)) return
     directory = selected
   }
   try {
     const path = await api.backupDatabase(directory)
-    message.success(`数据库已备份：${path}`)
+    message.success(
+      isIOS ? '数据库已备份到「文件」App → 三笠优选 → 三笠优选备份' : `数据库已备份：${path}`,
+    )
   } catch (error) {
     message.error(String(error))
   }
@@ -129,7 +134,7 @@ onMounted(load)
         <template v-if="selected">
           <div class="detail-region">{{ selected.scanId }}</div>
           <div class="detail-metrics">
-            <div><span>地区覆盖</span><strong>{{ selected.regions?.length || 0 }} / 7</strong></div>
+            <div><span>地区覆盖</span><strong>{{ selected.regions?.length || 0 }} / {{ state.regionCatalog.length || state.regions.length }}</strong></div>
             <div><span>优选 IP</span><strong class="green">{{ selected.finalCount }}</strong></div>
             <div><span>测试数量</span><strong>{{ selected.tested }}</strong></div>
             <div><span>平均延迟</span><strong>{{ selected.avgLatency ? selected.avgLatency.toFixed(1) + ' ms' : '—' }}</strong></div>

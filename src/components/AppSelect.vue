@@ -55,7 +55,8 @@ function updatePosition() {
   const gap = 6
   const width = Math.max(rect.width, 164)
   const maxHeight = Math.min(272, window.innerHeight - edge * 2)
-  const estimatedHeight = Math.min(props.options.length * 36 + 12, maxHeight)
+  const itemHeight = document.documentElement.classList.contains('platform-mobile') ? 44 : 36
+  const estimatedHeight = Math.min(props.options.length * itemHeight + 14, maxHeight)
   const fitsBelow = rect.bottom + gap + estimatedHeight <= window.innerHeight - edge
   const left = Math.min(Math.max(edge, rect.left), Math.max(edge, window.innerWidth - width - edge))
   const top = fitsBelow

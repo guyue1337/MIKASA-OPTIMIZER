@@ -52,6 +52,8 @@ import com.mikasa.optimizer.ui.components.StatusPill
 import com.mikasa.optimizer.ui.components.WinGhostButton
 import com.mikasa.optimizer.ui.components.WinProgress
 import com.mikasa.optimizer.ui.theme.Mikasa
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private data class ScanStage(
@@ -81,8 +83,26 @@ fun ScanScreen(
     var logs by remember { mutableStateOf<List<ScanLogEntry>>(emptyList()) }
 
     LaunchedEffect(bridge) {
-        bridge.observeScanLogs().collect { entry ->
-            logs = (logs + entry).takeLast(200)
+        val pending = ArrayDeque<ScanLogEntry>()
+        val flushJob = launch {
+            while (isActive) {
+                delay(120)
+                if (pending.isNotEmpty()) {
+                    val batch = pending.toList()
+                    pending.clear()
+                    logs = (logs + batch).takeLast(200)
+                }
+            }
+        }
+        try {
+            bridge.observeScanLogs().collect { entry ->
+                pending.addLast(entry)
+            }
+        } finally {
+            flushJob.cancel()
+            if (pending.isNotEmpty()) {
+                logs = (logs + pending.toList()).takeLast(200)
+            }
         }
     }
     val completed = progress.phase == ScanPhase.COMPLETED && !progress.isRunning

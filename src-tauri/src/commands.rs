@@ -29,6 +29,25 @@ fn home_directory() -> PathBuf {
     }
 }
 
+fn local_input_path(path: &str) -> PathBuf {
+    let trimmed = path.trim();
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        if parsed.scheme() == "file" {
+            if let Ok(local) = parsed.to_file_path() {
+                return local;
+            }
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+#[cfg(target_os = "ios")]
+fn app_document_directory(app: &AppHandle) -> PathBuf {
+    app.path()
+        .document_dir()
+        .unwrap_or_else(|_| home_directory().join("Documents"))
+}
+
 fn nonempty_lines(text: &str) -> usize {
     text.lines().filter(|line| {
         let value = line.trim();
@@ -89,7 +108,7 @@ fn to_core_settings(settings: &AppSettings) -> mikasa_core::AppSettings {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_bootstrap(state: State<'_, AppState>) -> Result<Value, String> {
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let conn = db_guard(&state)?;
@@ -111,6 +130,7 @@ pub fn get_bootstrap(state: State<'_, AppState>) -> Result<Value, String> {
     Ok(json!({
         "settings": settings,
         "regions": region_options(),
+        "regionCatalog": all_region_options(),
         "dashboard": dashboard,
         "sourceCounts": source_counts,
         "sourceStats": source_stats,
@@ -139,7 +159,7 @@ pub async fn detect_network(state: State<'_, AppState>, force: Option<bool>) -> 
     Ok(info)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_dashboard(state: State<'_, AppState>) -> Result<DashboardData, String> {
     let conn = db_guard(&state)?;
     db::dashboard(&conn)
@@ -150,7 +170,7 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     Ok(state.settings.lock().map(|s| s.clone()).unwrap_or_default())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -164,13 +184,15 @@ pub fn save_settings(
     mikasa_core::normalize_settings(&mut core_settings);
     mikasa_core::validate_settings(&core_settings)?;
     save_settings_inner(&state, &normalized)?;
+    let _ = &app;
+    #[cfg(desktop)]
     if let Some(window) = app.get_webview_window("main") {
         let _ = crate::apply_ui_scale(&window, &state, true);
     }
     Ok(normalized)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_candidates(
     state: State<'_, AppState>,
     page: Option<usize>,
@@ -193,15 +215,16 @@ pub fn list_candidates(
     Ok(json!({"items": rows, "total": total, "page": page, "pageSize": page_size}))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn preview_file(path: String) -> Result<FilePreview, String> {
-    let meta = std::fs::metadata(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+    let local_path = local_input_path(&path);
+    let meta = std::fs::metadata(&local_path).map_err(|e| format!("读取文件失败: {e}"))?;
     if meta.len() > 16 * 1024 * 1024 {
         return Err("文件超过 16MB，请拆分后再导入".to_string());
     }
-    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+    let bytes = std::fs::read(&local_path).map_err(|e| format!("读取文件失败: {e}"))?;
     let content = String::from_utf8_lossy(&bytes).chars().take(200_000).collect::<String>();
-    let name = PathBuf::from(&path)
+    let name = local_path
         .file_name()
         .map(|v| v.to_string_lossy().to_string())
         .unwrap_or_else(|| path.clone());
@@ -212,7 +235,7 @@ pub fn preview_file(path: String) -> Result<FilePreview, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_text(
     state: State<'_, AppState>,
     text: String,
@@ -238,7 +261,7 @@ pub fn import_text(
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_file(
     state: State<'_, AppState>,
     path: String,
@@ -246,11 +269,12 @@ pub fn import_file(
     region: Option<String>,
     source: Option<String>,
 ) -> Result<ImportResult, String> {
-    let meta = std::fs::metadata(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+    let local_path = local_input_path(&path);
+    let meta = std::fs::metadata(&local_path).map_err(|e| format!("读取文件失败: {e}"))?;
     if meta.len() > 32 * 1024 * 1024 {
         return Err("文件超过 32MB，请拆分后再导入".to_string());
     }
-    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+    let bytes = std::fs::read(&local_path).map_err(|e| format!("读取文件失败: {e}"))?;
     let text = String::from_utf8_lossy(&bytes).to_string();
     let port = default_port.unwrap_or_else(|| state.settings.lock().map(|s| s.default_port).unwrap_or(443));
     let seeds = sources::parse_candidate_text(
@@ -318,7 +342,7 @@ pub fn community_source_list() -> Vec<sources::CommunitySourceInfo> {
     sources::community_sources()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn community_source_status(state: State<'_, AppState>) -> Result<Vec<SourceOverview>, String> {
     let conn = db_guard(&state)?;
     let keys = sources::COMMUNITY_SOURCE_KEYS;
@@ -370,7 +394,7 @@ pub async fn community_fetch(
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn source_quality(state: State<'_, AppState>) -> Result<Vec<SourceQuality>, String> {
     let conn = db_guard(&state)?;
     db::source_quality(&conn)
@@ -497,7 +521,7 @@ pub async fn fofa_fetch(
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cm_status(state: State<'_, AppState>) -> Result<CmSourceStatus, String> {
     let conn = db_guard(&state)?;
     Ok(cm_source::load_status(&conn))
@@ -532,7 +556,7 @@ pub fn cm_save_config(
     Ok(status)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cm_preview(state: State<'_, AppState>, format: Option<String>) -> Result<CmRawPreview, String> {
     cm_source::preview_format(state.inner(), format.as_deref().unwrap_or("txt"))
 }
@@ -546,7 +570,7 @@ pub fn cm_clear(state: State<'_, AppState>) -> Result<CmSourceStatus, String> {
     Ok(status)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_url_sources(state: State<'_, AppState>) -> Result<Vec<UrlSource>, String> {
     let conn = db_guard(&state)?;
     db::list_url_sources(&conn)
@@ -719,6 +743,16 @@ pub fn start_scan(app: AppHandle, state: State<'_, AppState>, request: ScanReque
     if request.port == 0 {
         return Err("测试端口无效".to_string());
     }
+    if state
+        .running_scan
+        .lock()
+        .map(|value| value.as_deref().map(|id| id.starts_with("retest-")).unwrap_or(false))
+        .unwrap_or(false)
+    {
+        return Err(
+            "正在复测节点，请等待复测结束后再开始扫描，避免带宽竞争影响测速结果".to_string(),
+        );
+    }
     let scan_id = format!("scan-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     let slot = acquire_scan_slot(state.running_scan.clone(), &scan_id, || {
         let conn = db_guard(&state)?;
@@ -814,144 +848,223 @@ pub fn get_current_scan(state: State<'_, AppState>) -> Result<Option<ScanProgres
     Ok(state.last_progress.lock().map_err(|e| e.to_string())?.clone())
 }
 
-#[tauri::command]
-pub async fn retest_ip(state: State<'_, AppState>, ip: String, port: u16) -> Result<RetestOutcome, String> {
-    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
-    let parsed = crate::speedtest::parse_ip(ip.trim()).map_err(|e| format!("IP 无效: {e}"))?;
-    let mut rounds = Vec::new();
-    let https_timeout = settings.https_timeout_ms;
-    let trace = crate::speedtest::trace_probe(parsed, port, https_timeout).await;
-    if !trace.ok {
-        rounds.push(TestRound {
-            phase: "https".to_string(),
-            round: 1,
-            latency_ms: (trace.elapsed_ms > 0.0).then_some(trace.elapsed_ms),
-            speed_mb_s: None,
-            ok: false,
-            message: trace.error.clone(),
-        });
-        return Ok(RetestOutcome {
-            ok: false,
-            message: format!("HTTPS 真连接校验失败：{}", trace.error),
-            tcp_ok: false,
-            colo: trace.colo,
-            result: None,
-            rounds,
-        });
-    }
-    rounds.push(TestRound {
-        phase: "https".to_string(),
-        round: 1,
-        latency_ms: Some(trace.elapsed_ms),
-        speed_mb_s: None,
-        ok: true,
-        message: format!(
-            "HTTPS 真连接校验通过 · colo {} · {} · 第 1 轮完整响应 {:.0} ms",
-            trace.colo, trace.loc, trace.elapsed_ms
-        ),
-    });
-    // 参考 v2rayN RealPing：通过候选 IP 发起真实 HTTPS GET 并读取完整响应，
-    // 首轮复用上面的真实请求，其余轮次继续采样并统计平均、抖动与丢包。
-    let latency = crate::speedtest::real_ping_probe_with_initial(
-        parsed,
-        port,
-        settings.latency_rounds.clamp(1, 10),
-        https_timeout,
-        Some(trace.elapsed_ms),
-    )
-    .await;
-    for (index, sample) in latency.samples.iter().skip(1).enumerate() {
-        let round = index + 2;
-        rounds.push(TestRound {
-            phase: "latency".to_string(),
-            round,
-            latency_ms: Some(*sample),
-            speed_mb_s: None,
-            ok: true,
-            message: format!("第 {round} 轮 HTTPS 真连接 {:.1} ms（完整响应）", sample),
-        });
-    }
-    if !latency.ok {
-        rounds.push(TestRound {
-            phase: "latency".to_string(),
-            round: latency.samples.len() + 1,
-            latency_ms: None,
-            speed_mb_s: None,
-            ok: false,
-            message: format!(
-                "{}/{} 轮成功 · 丢包 {:.0}% · {}",
-                latency.success, latency.attempts, latency.loss_pct, latency.last_error
-            ),
-        });
-        return Ok(RetestOutcome {
-            ok: false,
-            message: format!("真连接延迟测试失败：{}", latency.last_error),
-            tcp_ok: true,
-            colo: trace.colo,
-            result: None,
-            rounds,
-        });
-    }
-    let download = crate::speedtest::download_probe(
-        parsed,
-        port,
-        &settings.download_url,
-        settings.download_seconds.clamp(2, 60),
-        settings.min_download_bytes.max(64 * 1024),
-    )
-    .await;
-    rounds.push(TestRound {
-        phase: "download".to_string(),
-        round: 1,
-        latency_ms: None,
-        speed_mb_s: Some(download.mb_s),
-        ok: download.ok && download.mb_s > 0.0,
-        message: if download.ok {
-            format!("实际下载 {:.2} MB/s ({:.1} Mbps) · {:.1} MB / {:.1}s", download.mb_s, download.mbps, download.bytes as f64 / 1_000_000.0, download.seconds)
-        } else {
-            download.error.clone()
-        },
-    });
-    let region = region_for_colo(&trace.colo).unwrap_or("unknown").to_string();
-    let source = {
-        let conn = db_guard(&state)?;
-        conn.query_row(
-            "SELECT sources FROM candidates WHERE ip = ?1 AND port = ?2",
-            params![ip.trim(), port],
-            |row| row.get::<_, String>(0),
-        )
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-        .map(|list| list.join("/"))
-        .unwrap_or_else(|| "手动复测".to_string())
+async fn resolve_retest_download_urls(settings: &AppSettings) -> (String, String) {
+    let primary = if settings.speed_source == crate::speed_source::SOURCE_AUTO {
+        crate::speed_source::resolve_auto(&settings.custom_speed_url)
+            .await
+            .1
+    } else {
+        crate::speed_source::url_for(&settings.speed_source, &settings.custom_speed_url)
+            .unwrap_or_else(|| settings.download_url.clone())
     };
-    let within_limit =
-        settings.latency_limit_ms <= 0.0 || latency.avg_ms <= settings.latency_limit_ms;
-    let passed =
-        download.ok && download.mb_s >= settings.speed_limit_mb_s && latency.ok && within_limit;
-    let stability = (100.0 - latency.loss_pct).clamp(0.0, 100.0);
-    let result = if passed {
-        Some(ScanResult {
+    let backup = if settings.auto_switch_speed_source {
+        match crate::speed_source::resolve_backup(
+            &settings.speed_source,
+            &settings.backup_speed_source,
+            &settings.custom_speed_url,
+        )
+        .await
+        {
+            Some((_key, url)) => url,
+            None => settings.backup_download_url.clone(),
+        }
+    } else {
+        settings.backup_download_url.clone()
+    };
+    let backup = if backup.trim().is_empty() || backup == primary {
+        if settings.backup_download_url.trim().is_empty()
+            || settings.backup_download_url == primary
+        {
+            String::new()
+        } else {
+            settings.backup_download_url.clone()
+        }
+    } else {
+        backup
+    };
+    (primary, backup)
+}
+
+fn build_retested_result(
+    existing: &ScanResult,
+    ip: &str,
+    port: u16,
+    measurement: &mikasa_core::retest::RetestMeasurement,
+    tested_at: String,
+) -> ScanResult {
+    let core_existing = mikasa_core::models::ScanResult {
+        id: existing.id,
+        scan_id: existing.scan_id.clone(),
+        rank: existing.rank,
+        ip: existing.ip.clone(),
+        port: existing.port,
+        region: existing.region.clone(),
+        region_name: existing.region_name.clone(),
+        colo: existing.colo.clone(),
+        latency: existing.latency,
+        jitter: existing.jitter,
+        speed_mb_s: existing.speed_mb_s,
+        speed_mbps: existing.speed_mbps,
+        loss: existing.loss,
+        stability: existing.stability,
+        source: existing.source.clone(),
+        status: existing.status.clone(),
+        tested_at: existing.tested_at.clone(),
+        download_stability: existing.download_stability,
+        retested_at: existing.retested_at.clone(),
+        previous_speed_mb_s: existing.previous_speed_mb_s,
+        speed_delta_pct: existing.speed_delta_pct,
+        retest_status: existing.retest_status.clone(),
+        retest_count: existing.retest_count,
+    };
+    let core_updated =
+        mikasa_core::retest::apply_measurement_to_result(&core_existing, measurement, tested_at);
+    let mut updated = ScanResult {
+        id: core_updated.id,
+        scan_id: core_updated.scan_id,
+        rank: core_updated.rank,
+        ip: core_updated.ip,
+        port: core_updated.port,
+        region: core_updated.region,
+        region_name: core_updated.region_name,
+        colo: core_updated.colo,
+        latency: core_updated.latency,
+        jitter: core_updated.jitter,
+        speed_mb_s: core_updated.speed_mb_s,
+        speed_mbps: core_updated.speed_mbps,
+        loss: core_updated.loss,
+        stability: core_updated.stability,
+        source: core_updated.source,
+        status: core_updated.status,
+        tested_at: core_updated.tested_at,
+        download_stability: core_updated.download_stability,
+        retested_at: core_updated.retested_at,
+        previous_speed_mb_s: core_updated.previous_speed_mb_s,
+        speed_delta_pct: core_updated.speed_delta_pct,
+        retest_status: core_updated.retest_status,
+        retest_count: core_updated.retest_count,
+    };
+    if !ip.trim().is_empty() {
+        updated.ip = ip.trim().to_string();
+    }
+    updated.port = port;
+    updated
+}
+
+#[tauri::command]
+pub async fn retest_ip(
+    state: State<'_, AppState>,
+    ip: String,
+    port: u16,
+    scan_id: Option<String>,
+) -> Result<RetestOutcome, String> {
+    let retest_id = format!(
+        "retest-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    );
+    let _retest_slot = ScanSlot::claim(state.running_scan.clone(), &retest_id).map_err(|_| {
+        "扫描或复测任务正在运行，请等待当前任务结束后再执行复测，避免占用带宽影响测速结果"
+            .to_string()
+    })?;
+    let settings = state
+        .settings
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    let parsed = crate::speedtest::parse_ip(ip.trim()).map_err(|e| format!("IP 无效: {e}"))?;
+    let existing = {
+        let conn = db_guard(&state)?;
+        db::find_result_for_retest(&conn, scan_id.as_deref(), ip.trim(), port)?
+    };
+    let (primary_url, backup_url) = resolve_retest_download_urls(&settings).await;
+    let core_settings = to_core_settings(&settings);
+    let previous_speed = existing.as_ref().and_then(|row| {
+        if row.speed_mb_s > 0.0 {
+            Some(row.speed_mb_s)
+        } else {
+            row.previous_speed_mb_s
+        }
+    });
+    let measurement = mikasa_core::retest::retest_endpoint(
+        parsed,
+        port,
+        &core_settings,
+        &primary_url,
+        &backup_url,
+        previous_speed,
+    )
+    .await;
+    let tested_at = db::now_text();
+    let saved = if let Some(ref base) = existing {
+        let updated =
+            build_retested_result(base, ip.trim(), port, &measurement, tested_at.clone());
+        let conn = db_guard(&state)?;
+        db::save_retest_result(&conn, &updated)?;
+        let reranked = db::rerank_scan_after_retest(
+            &conn,
+            &base.scan_id,
+            settings.per_region_top,
+            settings.speed_limit_mb_s.max(0.1),
+        )?;
+        reranked
+            .iter()
+            .find(|row| row.id == updated.id)
+            .cloned()
+            .unwrap_or(updated)
+    } else {
+        let colo = measurement.trace.colo.clone();
+        let region = mikasa_core::region::region_for_any_colo(&colo)
+            .unwrap_or("unknown")
+            .to_string();
+        let source = {
+            let conn = db_guard(&state)?;
+            conn.query_row(
+                "SELECT sources FROM candidates WHERE ip = ?1 AND port = ?2",
+                params![ip.trim(), port],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .map(|list| list.join("/"))
+            .unwrap_or_else(|| "手动复测".to_string())
+        };
+        ScanResult {
             id: 0,
             scan_id: "retest".to_string(),
             rank: 0,
             ip: ip.trim().to_string(),
             port,
-            region: region.clone(),
-            region_name: node_display_name(&region, &trace.colo),
-            colo: trace.colo.clone(),
-            latency: latency.avg_ms,
-            jitter: latency.jitter_ms,
-            speed_mb_s: download.mb_s,
-            speed_mbps: download.mbps,
-            loss: latency.loss_pct,
-            stability,
+            region_name: node_display_name(&region, &colo),
+            region,
+            colo,
+            latency: measurement.latency.avg_ms,
+            jitter: measurement.latency.jitter_ms,
+            speed_mb_s: if measurement.status == "https_failed"
+                || measurement.status == "latency_failed"
+            {
+                0.0
+            } else {
+                measurement.download.mb_s
+            },
+            speed_mbps: if measurement.status == "https_failed"
+                || measurement.status == "latency_failed"
+            {
+                0.0
+            } else {
+                measurement.download.mbps
+            },
+            loss: measurement.latency.loss_pct,
+            stability: measurement.stability,
             source,
-            status: "retested".to_string(),
-            tested_at: db::now_text(),
-        })
-    } else {
-        None
+            status: measurement.status.clone(),
+            tested_at: tested_at.clone(),
+            download_stability: measurement.download_stability,
+            retested_at: tested_at,
+            previous_speed_mb_s: None,
+            speed_delta_pct: measurement.speed_delta_pct,
+            retest_status: measurement.retest_status.clone(),
+            retest_count: 1,
+        }
     };
     {
         let conn = db_guard(&state)?;
@@ -959,44 +1072,48 @@ pub async fn retest_ip(state: State<'_, AppState>, ip: String, port: u16) -> Res
             &conn,
             ip.trim(),
             port,
-            if passed {
-                "passed"
-            } else if !within_limit {
-                "latency_below"
-            } else if download.ok {
-                "speed_below"
-            } else {
-                "download_failed"
-            },
-            Some(latency.avg_ms),
-            Some(download.mb_s),
-            Some(latency.loss_pct),
-            Some(stability),
-            &trace.colo,
+            &measurement.status,
+            (measurement.latency.avg_ms > 0.0).then_some(measurement.latency.avg_ms),
+            Some(saved.speed_mb_s),
+            Some(saved.loss),
+            Some(saved.stability),
+            &saved.colo,
         );
     }
+    let returned_result = if existing.is_some() || measurement.ok {
+        Some(saved)
+    } else {
+        None
+    };
     Ok(RetestOutcome {
-        ok: passed,
-        message: if passed {
-            format!("复测通过：{} · 真连接 {:.1} ms · {:.2} MB/s", trace.colo, latency.avg_ms, download.mb_s)
-        } else if !within_limit {
-            format!(
-                "真连接延迟 {:.1} ms 超出上限 {:.0} ms，仅作参考",
-                latency.avg_ms, settings.latency_limit_ms
-            )
-        } else if download.ok {
-            format!("下载速度 {:.2} MB/s 低于阈值 {:.2} MB/s", download.mb_s, settings.speed_limit_mb_s)
+        ok: measurement.ok,
+        message: measurement.message,
+        tcp_ok: measurement.tcp_ok,
+        colo: if measurement.trace.colo.trim().is_empty() {
+            returned_result
+                .as_ref()
+                .map(|row| row.colo.clone())
+                .unwrap_or_default()
         } else {
-            format!("下载测速失败：{}", download.error)
+            measurement.trace.colo
         },
-        tcp_ok: true,
-        colo: trace.colo,
-        result,
-        rounds,
+        result: returned_result,
+        rounds: measurement
+            .rounds
+            .into_iter()
+            .map(|round| TestRound {
+                phase: round.phase,
+                round: round.round,
+                latency_ms: round.latency_ms,
+                speed_mb_s: round.speed_mb_s,
+                ok: round.ok,
+                message: round.message,
+            })
+            .collect(),
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_results(state: State<'_, AppState>, scan_id: Option<String>, region: Option<String>) -> Result<Vec<ScanResult>, String> {
     let conn = db_guard(&state)?;
     let sid = scan_id.filter(|s| !s.trim().is_empty()).or_else(|| db::latest_scan_id(&conn)).unwrap_or_default();
@@ -1006,26 +1123,40 @@ pub fn get_results(state: State<'_, AppState>, scan_id: Option<String>, region: 
     db::list_results(&conn, &sid, region.as_deref().unwrap_or("all"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_history(state: State<'_, AppState>, limit: Option<usize>) -> Result<Vec<ScanHistoryRow>, String> {
     let conn = db_guard(&state)?;
     db::list_history(&conn, limit.unwrap_or(100).min(500))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_scan(state: State<'_, AppState>, scan_id: String) -> Result<(), String> {
     let conn = db_guard(&state)?;
     db::delete_scan(&conn, &scan_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_history(state: State<'_, AppState>, scope: String) -> Result<(), String> {
     let conn = db_guard(&state)?;
     db::clear_history(&conn, &scope)
 }
 
-#[tauri::command]
-pub fn backup_database(state: State<'_, AppState>, directory: Option<String>) -> Result<String, String> {
+#[tauri::command(async)]
+pub fn backup_database(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    directory: Option<String>,
+) -> Result<String, String> {
+    let _ = &app;
+    #[cfg(target_os = "ios")]
+    let dir = {
+        let _ = directory;
+        app_document_directory(&app)
+            .join("三笠优选备份")
+            .to_string_lossy()
+            .to_string()
+    };
+    #[cfg(not(target_os = "ios"))]
     let dir = directory.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
         home_directory()
             .join("Documents")
@@ -1037,16 +1168,28 @@ pub fn backup_database(state: State<'_, AppState>, directory: Option<String>) ->
     db::backup_database(&conn, &dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_results(
+    app: AppHandle,
     state: State<'_, AppState>,
     options: ExportOptions,
 ) -> Result<ExportOutcome, String> {
-    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
-    let dir = if options.directory.trim().is_empty() {
-        settings.export_dir
-    } else {
-        options.directory.trim().to_string()
+    let _ = &app;
+    #[cfg(target_os = "ios")]
+    let dir = {
+        app_document_directory(&app)
+            .join("三笠优选导出")
+            .to_string_lossy()
+            .to_string()
+    };
+    #[cfg(not(target_os = "ios"))]
+    let dir = {
+        let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+        if options.directory.trim().is_empty() {
+            settings.export_dir
+        } else {
+            options.directory.trim().to_string()
+        }
     };
     let conn = db_guard(&state)?;
     export::write_exports(&conn, &dir, &options)
@@ -1543,5 +1686,25 @@ mod tests {
                 "expected host rejection for {url}, got: {error}"
             );
         }
+    }
+
+    #[test]
+    fn local_file_inputs_support_plain_paths_and_file_urls() {
+        assert_eq!(
+            local_input_path("  /tmp/candidates.txt  "),
+            PathBuf::from("/tmp/candidates.txt")
+        );
+
+        #[cfg(not(windows))]
+        assert_eq!(
+            local_input_path("file:///tmp/%E4%B8%89%E7%AC%A0.txt"),
+            PathBuf::from("/tmp/三笠.txt")
+        );
+
+        #[cfg(windows)]
+        assert_eq!(
+            local_input_path("file:///C:/Temp/%E4%B8%89%E7%AC%A0.txt"),
+            PathBuf::from(r"C:\Temp\三笠.txt")
+        );
     }
 }

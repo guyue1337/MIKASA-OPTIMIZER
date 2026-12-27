@@ -16,7 +16,8 @@ import {
   SlidersHorizontal,
 } from '@lucide/vue'
 import { api, isTauri } from '../api'
-import { state } from '../store'
+import { isIOS } from '../platform'
+import { regionDisplayName, regionSortPosition, state } from '../store'
 import type { ExportOutcome, ScanResult } from '../types'
 import RegionFlag from '../components/RegionFlag.vue'
 
@@ -40,12 +41,11 @@ const loadingRows = ref(false)
 const speedPresets = [0, 1, 3, 5, 10]
 const latencyPresets = [0, 300, 500, 800, 1000]
 
-const selectedRegion = computed(() => state.regions.find((region) => region.key === regionChoice.value))
 const selectedName = computed(() => {
   if (regionChoice.value === 'all') return '全部地区'
   if (regionChoice.value === 'global') return '全球其他地区'
   if (regionChoice.value === 'unknown') return '未知地区'
-  return selectedRegion.value?.name || '全部地区'
+  return regionDisplayName(regionChoice.value)
 })
 const normalizedMinSpeed = computed(() => Math.max(0, Number(minSpeed.value) || 0))
 const normalizedMaxLatency = computed(() => Math.max(0, Number(maxLatency.value) || 0))
@@ -73,6 +73,18 @@ const filterSummary = computed(() => {
 })
 
 const passedRows = computed(() => rows.value.filter((row) => row.status === 'passed'))
+const extraRegions = computed(() => {
+  const preferred = new Set(state.regions.map((region) => region.key))
+  const seen = new Set<string>()
+  const items: Array<{ key: string; name: string }> = []
+  for (const row of passedRows.value) {
+    const key = (row.region || 'unknown').trim().toLowerCase()
+    if (!key || preferred.has(key) || key === 'global' || key === 'unknown' || seen.has(key)) continue
+    seen.add(key)
+    items.push({ key, name: regionDisplayName(key) })
+  }
+  return items.sort((left, right) => regionSortPosition(left.key) - regionSortPosition(right.key))
+})
 function matchesRegion(row: ScanResult) {
   if (regionChoice.value === 'all') return true
   if (regionChoice.value === 'global') {
@@ -150,8 +162,8 @@ watch(() => state.selectedScanId, () => void loadRows())
 onMounted(loadRows)
 
 async function chooseDir() {
-  if (!isTauri()) {
-    message.warning('目录选择仅在桌面应用中可用')
+  if (!isTauri() || isIOS) {
+    message.warning(isIOS ? 'iOS 版本固定导出到系统「文件」App' : '目录选择仅在桌面应用中可用')
     return
   }
   const selected = await open({ directory: true, multiple: false })
@@ -163,7 +175,7 @@ async function exportNow() {
   try {
     outcome.value = await api.exportResults({
       scanId: state.selectedScanId || state.dashboard.latestScanId || undefined,
-      directory: outputDir.value || undefined,
+      directory: isIOS ? undefined : outputDir.value || undefined,
       format: format.value,
       region: regionChoice.value,
       perRegionLimit: normalizedPerRegion.value,
@@ -175,7 +187,11 @@ async function exportNow() {
       includeColo: includeColo.value,
       includeSource: includeSource.value,
     })
-    message.success(`已导出 ${outcome.value.count} 个节点到 ${outcome.value.directory}`)
+    message.success(
+      isIOS
+        ? `已导出 ${outcome.value.count} 个节点到「文件」App → 三笠优选 → 三笠优选导出`
+        : `已导出 ${outcome.value.count} 个节点到 ${outcome.value.directory}`,
+    )
   } catch (error) {
     message.error(String(error))
   } finally {
@@ -203,7 +219,10 @@ async function exportNow() {
 
         <div class="setting-block">
           <label class="field-label">输出目录</label>
-          <div class="dir-picker">
+          <div v-if="isIOS" class="mobile-export-note">
+            导出文件保存在系统「文件」App 的「三笠优选」→「三笠优选导出」目录中。
+          </div>
+          <div v-else class="dir-picker">
             <input v-model="outputDir" placeholder="默认使用文档目录下的 三笠优选导出" />
             <button class="btn-ghost" @click="chooseDir"><FolderOpen :size="13" />选择</button>
           </div>
@@ -227,9 +246,19 @@ async function exportNow() {
               <span><strong>{{ region.name }}</strong><em>仅导出该地区</em></span>
               <Check v-if="regionChoice === region.key" :size="13" class="choice-check" />
             </button>
+            <button
+              v-for="region in extraRegions"
+              :key="`extra-${region.key}`"
+              :class="{ active: regionChoice === region.key }"
+              @click="regionChoice = region.key"
+            >
+              <RegionFlag :code="region.key" :width="16" />
+              <span><strong>{{ region.name }}</strong><em>真实 colo 识别结果</em></span>
+              <Check v-if="regionChoice === region.key" :size="13" class="choice-check" />
+            </button>
             <button :class="{ active: regionChoice === 'global' }" @click="regionChoice = 'global'">
               <RegionFlag code="global" :width="16" />
-              <span><strong>全球其他</strong><em>非七地区达标节点</em></span>
+              <span><strong>全球其他</strong><em>非首选地区达标节点</em></span>
               <Check v-if="regionChoice === 'global'" :size="13" class="choice-check" />
             </button>
             <button :class="{ active: regionChoice === 'unknown' }" @click="regionChoice = 'unknown'">
@@ -395,7 +424,7 @@ async function exportNow() {
       <div class="outcome-icon"><Check :size="23" /></div>
       <div>
         <strong>导出完成 · {{ outcome.count }} 个节点</strong>
-        <span>{{ outcome.directory }}</span>
+        <span>{{ isIOS ? '文件 App → 三笠优选 → 三笠优选导出' : outcome.directory }}</span>
         <div class="outcome-files"><span v-for="file in outcome.files" :key="file">{{ file }}</span></div>
       </div>
       <button class="btn-ghost" @click="outcome = null"><RefreshCw :size="13" />继续导出</button>
@@ -420,8 +449,9 @@ async function exportNow() {
 .block-label-row > span { color: var(--text-3); font-size: 11px; }
 .dir-picker { display: flex; gap: 7px; }
 .dir-picker input { flex: 1; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; outline: none; background: rgba(5, 10, 23, 0.7); color: var(--text-1); font-size: 12px; }
+.mobile-export-note { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(9, 17, 34, 0.55); color: var(--text-2); font-size: 12px; line-height: 1.65; }
 .region-limit-row button { flex: 1; height: 32px; font-size: 12px; }
-.region-choice { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.region-choice { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; max-height: 154px; overflow-y: auto; padding-right: 2px; }
 .region-choice button { position: relative; display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: rgba(9, 17, 34, 0.55); color: var(--text-2); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
 .region-choice button:hover { border-color: rgba(109, 140, 255, 0.34); background: rgba(35, 58, 118, 0.2); }
 .region-choice button.active { border-color: rgba(109, 140, 255, 0.56); background: rgba(61, 91, 203, 0.2); color: var(--text-0); box-shadow: inset 0 0 0 1px rgba(128, 155, 255, 0.12); }

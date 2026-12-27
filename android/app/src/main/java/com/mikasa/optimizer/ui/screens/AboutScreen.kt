@@ -121,7 +121,7 @@ fun AboutScreen(bridge: MikasaEngineBridge) {
         MikasaCard {
             SectionTitle("功能范围", "九个页面使用统一 Android 主题")
             val features = listOf(
-                "总览" to "网络状态、七地区、参数、统计图表与任务日志",
+                "总览" to "网络状态、全球地区识别、参数、统计图表与任务日志",
                 "来源" to "官方、CM、FOFA、GitHub、Censys 与自定义来源",
                 "扫描" to "阶段进度、地区进度、控制与错误日志",
                 "排名" to "地区筛选、评分/延迟/速度/丢包排序",

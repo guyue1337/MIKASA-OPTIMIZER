@@ -71,6 +71,8 @@ jobs:
 
       - name: Assemble debug
         working-directory: android
+        env:
+          MIKASA_DONATE_KEY: ${{ secrets.MIKASA_DONATE_KEY }}
         run: |
           ./gradlew assembleDebug testDebugUnitTest lintDebug --stacktrace --console=plain
 

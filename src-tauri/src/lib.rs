@@ -36,6 +36,7 @@ pub struct AppState {
     pub db_path: PathBuf,
 }
 
+#[cfg(desktop)]
 fn monitor_logical_size(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
     if let Ok(Some(monitor)) = window.current_monitor() {
         let scale_factor = monitor.scale_factor().max(1.0);
@@ -52,6 +53,7 @@ fn monitor_logical_size(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
     ))
 }
 
+#[cfg(desktop)]
 fn desired_ui_scale(window: &tauri::WebviewWindow, state: &AppState) -> Result<f64, String> {
     let setting = state
         .settings
@@ -105,6 +107,7 @@ fn apply_macos_window_bounds(
     Ok(())
 }
 
+#[cfg(desktop)]
 pub fn apply_ui_scale(
     window: &tauri::WebviewWindow,
     state: &AppState,
@@ -307,23 +310,9 @@ fn spawn_url_refresher(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .on_window_event(|window, event| {
-            let force = matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. });
-            if matches!(
-                event,
-                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
-            ) {
-                if let (Some(state), Some(webview)) = (
-                    window.try_state::<AppState>(),
-                    window.app_handle().get_webview_window(window.label()),
-                ) {
-                    let _ = apply_ui_scale(&webview, &state, force);
-                }
-            }
-        })
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -349,31 +338,50 @@ pub fn run() {
                 db_path,
             };
             app.manage(state);
-            if let Some(window) = app.get_webview_window("main") {
-                #[cfg(target_os = "macos")]
-                {
-                    let _ = apply_macos_window_bounds(&window, 1.0);
-                }
-                if let Some(icon) = app.default_window_icon() {
-                    let _ = window.set_icon(icon.clone());
-                }
-                if let Some(state) = app.try_state::<AppState>() {
-                    let _ = apply_ui_scale(&window, &state, true);
-                }
-            }
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(220)).await;
-                if let Some(window) = handle.get_webview_window("main") {
-                    if let Some(state) = handle.try_state::<AppState>() {
-                        let _ = apply_ui_scale(&window, &state, false);
+            #[cfg(desktop)]
+            {
+                if let Some(window) = app.get_webview_window("main") {
+                    #[cfg(target_os = "macos")]
+                    {
+                        let _ = apply_macos_window_bounds(&window, 1.0);
+                    }
+                    if let Some(icon) = app.default_window_icon() {
+                        let _ = window.set_icon(icon.clone());
+                    }
+                    if let Some(state) = app.try_state::<AppState>() {
+                        let _ = apply_ui_scale(&window, &state, true);
                     }
                 }
-            });
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(220)).await;
+                    if let Some(window) = handle.get_webview_window("main") {
+                        if let Some(state) = handle.try_state::<AppState>() {
+                            let _ = apply_ui_scale(&window, &state, false);
+                        }
+                    }
+                });
+            }
             spawn_url_refresher(app.handle().clone());
             spawn_cm_refresher(app.handle().clone());
             Ok(())
-        })
+        });
+    #[cfg(desktop)]
+    let builder = builder.on_window_event(|window, event| {
+        let force = matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. });
+        if matches!(
+            event,
+            tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            if let (Some(state), Some(webview)) = (
+                window.try_state::<AppState>(),
+                window.app_handle().get_webview_window(window.label()),
+            ) {
+                let _ = apply_ui_scale(&webview, &state, force);
+            }
+        }
+    });
+    builder
         .invoke_handler(tauri::generate_handler![
             commands::get_bootstrap,
             commands::detect_network,

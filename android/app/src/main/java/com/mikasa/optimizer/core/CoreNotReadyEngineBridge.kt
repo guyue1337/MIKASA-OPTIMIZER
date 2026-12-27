@@ -42,6 +42,9 @@ class CoreNotReadyEngineBridge : MikasaEngineBridge {
     override suspend fun getResults(filter: ResultFilter): BridgeResult<List<ScanResultItem>> =
         unavailable()
 
+    override suspend fun retestResult(ip: String, port: Int): BridgeResult<RetestOutcomeResult> =
+        unavailable()
+
     override suspend fun loadSettings(): BridgeResult<AppSettings> = unavailable()
 
     override suspend fun saveSettings(settings: AppSettings): BridgeResult<AppSettings> =

@@ -1,0 +1,154 @@
+name: iOS IPA Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      export_method:
+        description: "签名构建使用的导出方式（未配置完整 Apple 签名密钥时自动构建 unsigned IPA）"
+        required: false
+        default: development
+        type: choice
+        options:
+          - development
+          - ad-hoc
+          - app-store-connect
+
+permissions:
+  contents: read
+
+jobs:
+  ios-build:
+    name: Build iOS IPA
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.1"
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.0"
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Ensure XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Initialize Tauri iOS project
+        run: npm run tauri -- ios init --ci --skip-targets-install
+
+      - name: Apply iOS app icons
+        run: |
+          set -euo pipefail
+          cp src-tauri/icons/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
+
+      - name: Build iOS IPA
+        id: build
+        env:
+          MIKASA_DONATE_KEY: ${{ secrets.MIKASA_DONATE_KEY }}
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
+          IOS_EXPORT_METHOD: ${{ inputs.export_method }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${IOS_CERTIFICATE}" && -n "${IOS_CERTIFICATE_PASSWORD}" && -n "${IOS_MOBILE_PROVISION}" && -n "${APPLE_DEVELOPMENT_TEAM}" ]]; then
+            case "${IOS_EXPORT_METHOD}" in
+              development) export_method="debugging" ;;
+              ad-hoc) export_method="release-testing" ;;
+              app-store-connect) export_method="app-store-connect" ;;
+              *)
+                echo "Unsupported export method: ${IOS_EXPORT_METHOD}" >&2
+                exit 1
+                ;;
+            esac
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            npm run tauri -- ios build --ci --export-method "$export_method"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            npm run tauri -- ios build --ci --no-sign
+          fi
+
+      - name: Collect IPA
+        id: collect
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          IPA_SOURCE=""
+          while IFS= read -r candidate; do
+            echo "Found IPA: $candidate"
+            if [[ "$candidate" == *iphoneos* ]]; then
+              IPA_SOURCE="$candidate"
+              break
+            fi
+            if [[ -z "$IPA_SOURCE" ]]; then
+              IPA_SOURCE="$candidate"
+            fi
+          done < <(find src-tauri/gen/apple -type f -name '*.ipa' -print | sort)
+
+          if [[ -z "$IPA_SOURCE" ]]; then
+            echo "No IPA was produced under src-tauri/gen/apple" >&2
+            find src-tauri/gen/apple -maxdepth 4 -type f | sort | tail -n 80 >&2 || true
+            exit 1
+          fi
+
+          if [[ "${{ steps.build.outputs.signed }}" == "true" ]]; then
+            SUFFIX="ios"
+          else
+            SUFFIX="ios-unsigned"
+          fi
+
+          OUT_DIR="artifacts/ios"
+          OUT_FILE="${OUT_DIR}/MIKASA_OPTIMIZER_${VERSION}_${SUFFIX}.ipa"
+          mkdir -p "$OUT_DIR"
+          cp "$IPA_SOURCE" "$OUT_FILE"
+          shasum -a 256 "$OUT_FILE" | tee "$OUT_FILE.sha256"
+          ls -lh "$OUT_FILE"
+          echo "ipa_path=$OUT_FILE" >> "$GITHUB_OUTPUT"
+          echo "ipa_name=$(basename "$OUT_FILE")" >> "$GITHUB_OUTPUT"
+          echo "ipa_sha256=$(shasum -a 256 "$OUT_FILE" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mikasa-${{ steps.collect.outputs.ipa_name }}
+          path: artifacts/ios/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build summary
+        run: |
+          {
+            echo "### iOS build result"
+            echo
+            echo "- Artifact: \`${{ steps.collect.outputs.ipa_name }}\`"
+            echo "- SHA-256: \`${{ steps.collect.outputs.ipa_sha256 }}\`"
+            if [[ "${{ steps.build.outputs.signed }}" == "true" ]]; then
+              echo "- Signing: Apple signed (\`${{ inputs.export_method }}\`)"
+            else
+              echo "- Signing: unsigned IPA (install through a signing service or developer certificate)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

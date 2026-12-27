@@ -43,6 +43,7 @@ pub struct UpdateCheckResult {
 enum Platform {
     Windows,
     Android,
+    Ios,
     Macos,
     Linux,
 }
@@ -56,11 +57,20 @@ fn current_platform() -> Platform {
     {
         Platform::Android
     }
+    #[cfg(target_os = "ios")]
+    {
+        Platform::Ios
+    }
     #[cfg(target_os = "macos")]
     {
         Platform::Macos
     }
-    #[cfg(all(not(target_os = "windows"), not(target_os = "android"), not(target_os = "macos")))]
+    #[cfg(all(
+        not(target_os = "windows"),
+        not(target_os = "android"),
+        not(target_os = "ios"),
+        not(target_os = "macos")
+    ))]
     {
         Platform::Linux
     }
@@ -207,6 +217,15 @@ fn asset_priority(name: &str, platform: Platform) -> Option<u8> {
             }
         }
         Platform::Android => lower.ends_with(".apk").then_some(0),
+        Platform::Ios => {
+            if lower.ends_with(".ipa") && !lower.contains("unsigned") {
+                Some(0)
+            } else if lower.ends_with(".ipa") {
+                Some(1)
+            } else {
+                None
+            }
+        }
         Platform::Macos => {
             if lower.ends_with(".dmg") {
                 Some(if lower.contains("universal") { 0 } else { 1 })
@@ -397,6 +416,16 @@ mod tests {
                 size: 11_000_000,
             },
             UpdateAsset {
+                name: "MIKASA_OPTIMIZER_1.2.0_ios.ipa".to_string(),
+                browser_download_url: format!("{DOWNLOAD_PREFIX}v1.2.0/ios.ipa"),
+                size: 16_000_000,
+            },
+            UpdateAsset {
+                name: "MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa".to_string(),
+                browser_download_url: format!("{DOWNLOAD_PREFIX}v1.2.0/ios-unsigned.ipa"),
+                size: 16_000_000,
+            },
+            UpdateAsset {
                 name: "SHA256SUMS.txt".to_string(),
                 browser_download_url: format!("{DOWNLOAD_PREFIX}v1.2.0/SHA256SUMS.txt"),
                 size: 256,
@@ -445,7 +474,17 @@ mod tests {
         assert_eq!(windows.name, "MIKASA_OPTIMIZER_1.2.0_x64_setup.exe");
         let android = select_asset(&assets, Platform::Android).expect("android asset");
         assert_eq!(android.name, "MIKASA_OPTIMIZER_1.2.0_android.apk");
+        let ios = select_asset(&assets, Platform::Ios).expect("ios asset");
+        assert_eq!(ios.name, "MIKASA_OPTIMIZER_1.2.0_ios.ipa");
         assert!(select_asset(&assets, Platform::Macos).is_none());
+    }
+
+    #[test]
+    fn prefers_signed_ios_asset_and_falls_back_to_unsigned() {
+        let mut assets = sample_assets();
+        assets.retain(|asset| !asset.name.ends_with("_ios.ipa"));
+        let unsigned = select_asset(&assets, Platform::Ios).expect("unsigned ios asset");
+        assert_eq!(unsigned.name, "MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa");
     }
 
     #[test]

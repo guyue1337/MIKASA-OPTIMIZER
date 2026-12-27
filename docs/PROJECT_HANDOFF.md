@@ -1,18 +1,18 @@
 # MIKASA OPTIMIZER 项目交接与恢复手册
 
-> 更新时间：2026-12-18
+> 更新时间：2026-12-27
 > 仓库：`https://github.com/guyue1337/MIKASA-OPTIMIZER`
 > 本地目录：`D:\Codex\mikasa-optimizer`
 > 当前分支：`main`
-> 当前版本：`v1.1.3`（Android `versionCode = 5`）
-> 上一已发布版本：`v1.1.2`
+> 当前版本：`v1.2.0`（Android `versionCode = 6`）
+> 上一已发布版本：`v1.1.3`
 
 本文档用于换机/重装前备份、恢复开发环境，以及后续接手的开发者快速理解项目。代码是唯一事实来源；`docs/` 下部分早期文档（如 `ANDROID_ARCHITECTURE.md`、`CORE_MIGRATION.md`）写于核心接入之前，内容可能过时，遇到冲突以源码和本文档为准。
 
 ## 1. 一页结论
 
-- 这是一个 Windows + Android 双端 Cloudflare 多地区 IP 优选工具：Vue 3 + Tauri 2（Windows）、Kotlin + Jetpack Compose（Android）、共享 Rust 核心。
-- 当前开发/发布版本为 `v1.1.3`：完善 Windows/Android 自动更新，延迟与稳定性测速参考 v2rayN RealPing，重构扫描页进度与日志布局，统一双端设置校验并修复一批扫描/取消/结果问题。
+- 这是一个 Windows + Android + iOS 三端 Cloudflare 多地区 IP 优选工具：Vue 3 + Tauri 2（Windows / iOS）、Kotlin + Jetpack Compose（Android）、共享 Rust 核心。
+- 当前开发/发布版本为 `v1.2.0`：万级候选性能优化、136 国家/地区与 357 个真实 colo 目录、CF-RAY 与 trace 双重严格校验、多轮 RealPing colo 漂移检测、两次完整下载降速复测、iOS IPA 构建与三端自动更新。
 - 固定使用单套深色主题（三笠蓝紫深色主题），已移除 Windows 端浅色主题与主题切换入口；不要恢复浅色 UI。
 - 重装前必须备份：整个项目目录（含 `.git` 与未提交改动）、`private/`、`.env.donation.local`、`artifacts/local-release/`、`android/app/src/main/jniLibs/`、Windows 业务数据目录 `%APPDATA%\com.mikasa.optimizer`。
 - 重装后恢复：准备 Git/Node/Rust/VS Build Tools/WebView2；Android 另装 JDK 17、Android SDK 35、NDK 27.3、Rust Android targets 与 `cargo-ndk`；还原 `private/` 与数据目录；`npm ci` 后按本文命令构建与验证。
@@ -25,20 +25,24 @@ MIKASA OPTIMIZER（三笠优选）用于从多个公开来源收集 Cloudflare �
 核心功能：
 
 - 九页界面：总览、IP 来源、扫描任务、地区排名、结果导出、GitHub 上传、历史记录、设置、关于。
-- 七地区优选：香港、台湾、日本、新加坡、韩国、法国、美国；未勾选地区的首选地区按 `global` 处理并保留展示，未知地区单独分组。
+- 七地区优选：香港、台湾、日本、新加坡、韩国、法国、美国；其余 129 个全球国家和地区按真实 colo 自动识别并独立排列；未勾选地区的首选地区按 `global` 处理并保留展示，未知地区单独分组。
 - 真实测速链路：TCP 连通性 → HTTPS / colo 探测 + 多轮真连接延迟 → 实际下载测速 → 可选真连接稳定性复测。
+- 地区准确性：响应头 `CF-RAY` 尾部 colo 必须与 `/cdn-cgi/trace` 响应体 `colo=` 一致才采信；多轮 RealPing / 稳定性复测期间出现 colo 漂移的轮次计为失败，扫描阶段会排除该节点。`loc=` 只是本机出口位置，不参与地区归类。
 - 真连接延迟：参考 v2rayN RealPing，固定候选 IP 与正确 SNI，同一节点复用 pinned HTTPS 连接执行多轮真实 HTTPS GET 并读取完整响应；每个节点使用统一总超时预算（包含首轮 colo 样本与轮间间隔），统计平均延迟、最小/最大、抖动与丢包率。
 - 稳定性复测：对下载成功候选按地区短名单追加真实 HTTPS 请求，以成功率计算稳定性百分比；未进入短名单的节点沿用延迟阶段真实 HTTPS 成功率，不再默认 100%。
 - 多来源：本地 TXT/CSV/粘贴、URL 订阅、Cloudflare 官方 CIDR、CM、GitHub Raw、FOFA、Censys、七个社区聚合源。
 - 结果导出：TXT/CSV、按地区/速度/延迟过滤、每地区前 N、备注字段组合。
 - GitHub 上传：覆盖或追加，生成 raw / jsDelivr 直链。
-- 历史记录、结果复测、数据库备份、高 DPI 缩放与 2K/4K 自适应。
-- 自动更新：Windows 启动静默检查 GitHub Releases 并提示新版本、打开下载页；Android 支持应用内下载官方 APK（域名白名单、大小与 `SHA256SUMS.txt` SHA-256 校验）并交给系统安装器。
+- 历史记录、降速复测、数据库备份、高 DPI 缩放与 2K/4K 自适应。
+- 降速复测：每次复测执行两次完整下载并取均值，要求两次均达标且一致率 ≥ 60%；较上次下降 ≥ 30% 标记 `degraded` 并降级为参考结果，提升 ≥ 20% 标记 `improved`；超过 24 小时未复测标记过期；复测后重新应用每地区配额。
+- 性能：FFI / SQLite 万级导入线性化（实测 12,000 条约 0.1 秒）；HTTPS 阶段复用连接并上限 24 并发、稳定性阶段 12 并发；桌面重 I/O 命令异步执行；日志批量刷新、排名列表分段渲染、Android 日志批量刷新；扫描与复测互斥。
+- 自动更新：Windows、Android 与 iOS 启动静默检查 GitHub Releases；Windows/iOS 提供 Releases 下载入口；Android 支持应用内下载官方 APK（域名白名单、大小与 `SHA256SUMS.txt` SHA-256 校验）并交给系统安装器。
 
 平台状态：
 
 - Windows：主发布平台，功能完整；安装包当前未配置代码签名，SmartScreen 可能提示未知发布者。
 - Android：Kotlin + Compose 原生界面，通过 UniFFI 调用 Rust 核心；本机可构建、签名和验证 Release APK，无连接设备时不做真机安装。
+- iOS：复用 Vue + Tauri 2 界面与移动端抽屉/安全区适配；`.github/workflows/ios-build.yml` 在 macOS runner 构建 IPA，本机无 Xcode 无法本地编译；未配置 Apple Secrets 时为 unsigned IPA（不能直接装入普通设备）。
 - macOS：存在跨平台代码与 CI，但未在真实 macOS 环境验收，也未发布；不要宣称已支持。
 
 ## 3. 技术架构
@@ -120,9 +124,9 @@ Windows 的扫描流水线在 `src-tauri/src/scanner.rs`；Android 的扫描流�
 1. 来源导入：解析为 `CandidateSeed { ip, port, source, region }`，写入候选池并按 `ip:port` 去重。
 2. 候选选择：`select_candidates_for_scan` 按地区配额 + 全局/未知探索名额，最多取 `max_candidates`（默认 1024）。
 3. TCP 探测：并发建立 TCP 连接，淘汰不可达；取消时立即放弃在途探测。
-4. HTTPS / colo + 多轮真连接延迟：请求 Cloudflare trace 读取真实 `colo`；复用节点级 pinned HTTP 客户端执行真实 HTTPS GET；统一总超时预算；延迟上限只标记、不在此阶段淘汰。
+4. HTTPS / colo + 多轮真连接延迟：请求 Cloudflare trace，严格校验 `CF-RAY` 与响应体 `colo` 一致；复用节点级 pinned HTTP 客户端执行真实 HTTPS GET；统一总超时预算；多轮 colo 需保持一致；延迟上限只标记、不在此阶段淘汰。
 5. 下载测速：每地区按真连接延迟选出前 `download_top_per_region` 个候选，执行真实下载得到 MB/s 与 Mbps；速度未达标的成功下载保留为 `speed_below` 参考结果；取消可中断在途下载与备用地址重试。
-6. 稳定性复测：对下载成功候选按地区取前 N+4 个，追加真实 HTTPS 请求（每轮 2 次），按成功率得到稳定性百分比；只展示参考，不参与正式 pass 判定。
+6. 稳定性复测：对下载成功候选按地区取前 N+4 个，追加真实 HTTPS 请求（每轮 2 次，且每轮必须返回与 trace 一致的 colo），按成功率得到稳定性百分比；只展示参考，不参与正式 pass 判定。
 7. 评分与排序：速度 60% + 延迟 30% + 丢包 10%；正式通过结果排在参考结果之前。
 8. 落库与导出：保存 `results`；导出按地区/速度/延迟/每地区前 N/备注字段生成 TXT/CSV。
 
@@ -241,7 +245,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-windows.ps1 -Build
 三个正式资产（Setup EXE、Portable ZIP、Android APK）全部就绪后：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\write-release-checksums.ps1 -OutputDir .\artifacts\local-release -Version 1.1.3
+powershell -ExecutionPolicy Bypass -File .\scripts\write-release-checksums.ps1 -OutputDir .\artifacts\local-release -Version 1.2.0
 powershell -ExecutionPolicy Bypass -File .\scripts\verify-all.ps1
 ```
 
@@ -249,20 +253,20 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify-all.ps1
 
 ### 7.5 版本发布清单
 
-1. 确认 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`crates/*/Cargo.toml`、`android/app/build.gradle.kts` 版本一致（当前 1.1.3 / versionCode 5）。
+1. 确认 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`crates/*/Cargo.toml`、`android/app/build.gradle.kts` 版本一致（当前 1.2.0 / versionCode 6）。
 2. 更新 `RELEASE_NOTES_<version>.md`、`README.md`、`使用说明.txt`、本交接文档与截图。
-3. 依次重建 Android `.so` → Release APK → 签名 → Windows 打包 → 最终 `SHA256SUMS.txt` → `verify-all`。
+3. 依次重建 Android `.so` → Release APK → 签名 → Windows 打包 → 推送并触发 iOS workflow 获取 IPA → 最终 `SHA256SUMS.txt` → `verify-all`。
 4. 最终构建上重新采集九页截图与拼图，检查 `docs/screenshots/00`–`09`。
 5. 在 D 盘安装目录静默安装并启动验证版本号，例如：
 
 ```powershell
-Start-Process artifacts\local-release\MIKASA_OPTIMIZER_1.1.3_x64_setup.exe `
+Start-Process artifacts\local-release\MIKASA_OPTIMIZER_1.2.0_x64_setup.exe `
   -ArgumentList @('/S','/D=D:\Tools\三笠优选') -WindowStyle Hidden -Wait
 ```
 
 6. 检查 `git status` / `git diff --check`，确认无 `private/`、`artifacts/`、keystore、Token、数据库被跟踪。
-7. 提交并推送 `main`，创建并推送 `v1.1.3` tag。
-8. 创建 GitHub Release（最新、非草稿、非预发布），上传 `setup.exe`、`portable.zip`、`android.apk`、`SHA256SUMS.txt`，发布说明保持简洁。
+7. 提交并推送 `main`，创建并推送 `v1.2.0` tag。
+8. 创建 GitHub Release（最新、非草稿、非预发布），上传 `setup.exe`、`portable.zip`、`android.apk`、`ios-unsigned.ipa`（或已签名 IPA，若构建成功）与 `SHA256SUMS.txt`。
 
 ## 8. 重装/换机备份与恢复
 
@@ -282,14 +286,15 @@ Start-Process artifacts\local-release\MIKASA_OPTIMIZER_1.1.3_x64_setup.exe `
 
 仓库提供 `scripts/backup-before-reinstall.ps1` 可用 `git bundle`、复制工作区与 `%APPDATA%` 数据并生成清单，不会删除源文件。
 
-## 9. 当前版本（v1.1.3）重点改动
+## 9. 当前版本（v1.2.0）重点改动
 
-- 自动更新：Windows 检查 GitHub Releases、状态提示与下载入口；Android 官方 APK 应用内下载、SHA-256 校验与系统安装器；更新请求域名白名单与重定向复检。
-- RealPing：同一节点复用 pinned HTTP 客户端执行真实 HTTPS GET；统一节点级总超时预算；统计平均/最小/最大/抖动/丢包；稳定性按真实 HTTPS 成功率；Android 同步读取 `latencyRounds` 设置。
-- 扫描核心：取消可中断在途 TCP/下载；Windows 保留 `speed_below` 参考结果；未勾选首选地区分组双端统一；阶段进度 `total/tested` 按当前阶段计算；FFI 阶段边界取消检查与正确取消历史。
-- 设置与校验：`mikasa-core` 提供共享设置校验，Tauri 与 FFI 统一范围；`download_seconds` 统一 2–60；Android 设置页加载已保存配置不再覆盖默认值；修正暂停/失败/取消状态与前台服务停止。
-- UI：扫描任务页四阶段条（HTTPS / colo 与真连接延迟合并显示）、独立百分比、可见进度条、对齐日志区；总览快捷下拉保留自定义值；固定深色单主题；移除未使用的 `opener:default` 权限与旧浅色截图。
-- 发布脚本：`write-release-checksums.ps1` 强制三个正式资产齐全；Windows/Android 单端脚本不再覆盖最终清单；签名脚本增加 `zipalign -c 4` 校验。
+- 性能：FFI / SQLite 万级导入线性化（12,000 条约 0.1 秒）；共享 rustls 配置，HTTPS/colo/延迟同连接复用（上限 24 并发）、稳定性阶段 12 并发，轮次/超时/完整响应/阈值不变；Tauri 重 I/O 命令异步化；桌面日志 60ms/120 条批量刷新、Android 日志 120ms 批量刷新；排名列表分段渲染（桌面 80 条/页、Android 40 条/页）；扫描与复测共享互斥槽位。
+- 地区：`crates/mikasa-core/data/cloudflare-colos.tsv` 收录 357 个 colo、136 个国家和地区；`region_options` 优先地区 colo 完整派生（含 HND、CTS、BOD、LYS 等）；`candidate_region_for_scheduling` 对 unknown/global 用上一真实 colo 恢复国家并公平轮转。
+- 严格 colo 校验：`CF-RAY` 尾部 colo 必须与 trace 响应体 `colo=` 完全一致；多轮 RealPing 中出现 colo 漂移时排除该节点；稳定性阶段与手动复测逐轮要求预期 colo，漂移轮次计失败；`loc=` 不用于归类。
+- 降速复测：`crates/mikasa-core/src/retest.rs` 实现两次完整下载取均值、一致率 ≥ 60%、降速 ≥ 30% / 提速 ≥ 20% 判定、24 小时过期提示、复测后重新应用每地区配额；桌面与 Android 排名页均支持单条/批量复测并展示降速、一致率、复测次数。
+- iOS：新增 `.github/workflows/ios-build.yml`、`src-tauri/Info.ios.plist`、`src-tauri/tauri.ios.conf.json` 与 18 个 iOS 图标；Tauri iOS 适配导出/备份到「文件」App；构建产物为未签名或签名 IPA。
+- 自动更新与打赏：Windows / Android / iOS 均检查 GitHub Releases；Android 应用内下载 APK 并校验 `SHA256SUMS.txt`；正式构建通过 `.env.donation.local` 或 `MIKASA_DONATE_KEY` 注入加密收款码，公开源码无密钥时显示占位。
+- 延续 v1.1.3 修复：取消可中断在途请求、四阶段进度与对齐日志、共享设置校验、Android 设置加载保护、暂停/失败/取消终态保护、`opener:default` 移除、签名与校验脚本加固。
 
 ## 10. 开发约定与常见坑
 
@@ -308,6 +313,8 @@ Start-Process artifacts\local-release\MIKASA_OPTIMIZER_1.1.3_x64_setup.exe `
 | Windows 扫描 | `src-tauri/src/scanner.rs` |
 | Android 扫描 | `crates/mikasa-ffi/src/engine.rs` |
 | 共享测速 / RealPing | `crates/mikasa-core/src/speedtest.rs` |
+| 复测 / 降速判定 | `crates/mikasa-core/src/retest.rs` |
+| Cloudflare colo 目录 | `crates/mikasa-core/data/cloudflare-colos.tsv` |
 | 共享设置校验 / 模型 | `crates/mikasa-core/src/models.rs`、`crates/mikasa-core/src/lib.rs` |
 | 数据库/迁移/候选替换 | `src-tauri/src/db.rs` |
 | Tauri 命令 | `src-tauri/src/commands.rs` |
@@ -320,6 +327,7 @@ Start-Process artifacts\local-release\MIKASA_OPTIMIZER_1.1.3_x64_setup.exe `
 | 自绘下拉 | `src/components/AppSelect.vue` |
 | Android 桥接 | `android/app/src/main/java/com/mikasa/optimizer/core/MikasaFfiEngineBridge.kt` |
 | Android 自动更新 | `android/app/src/main/java/com/mikasa/optimizer/core/AndroidUpdateManager.kt` |
+| iOS 构建工作流 | `.github/workflows/ios-build.yml`、`src-tauri/Info.ios.plist`、`src-tauri/tauri.ios.conf.json` |
 | Android 来源 | `android/app/src/main/java/com/mikasa/optimizer/core/AndroidSourceFetcher.kt` |
 | Android 设置 | `android/app/src/main/java/com/mikasa/optimizer/ui/screens/SettingsScreen.kt` |
 | Windows 打包 | `scripts/package-windows.ps1` |

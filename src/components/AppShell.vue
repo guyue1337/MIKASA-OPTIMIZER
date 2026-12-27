@@ -41,6 +41,13 @@ onMounted(async () => {
     <TitleBar />
     <div class="shell-body">
       <Sidebar />
+      <button
+        v-if="state.mobileNavOpen"
+        class="sidebar-backdrop"
+        type="button"
+        aria-label="关闭导航菜单"
+        @click="state.mobileNavOpen = false"
+      ></button>
       <main class="shell-main">
         <div class="sakura-haze" aria-hidden="true">
           <i class="blossom b1"></i><i class="blossom b2"></i><i class="blossom b3"></i>

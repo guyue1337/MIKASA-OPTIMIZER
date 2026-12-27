@@ -91,7 +91,8 @@ export const api = {
   resumeScan: () => invoke<boolean>('resume_scan'),
   getCurrentScan: () => invoke<ScanProgress | null>('get_current_scan'),
   getResults: (scanId?: string, region?: string) => invoke<ScanResult[]>('get_results', { scanId, region }),
-  retestIp: (ip: string, port: number) => invoke<RetestOutcome>('retest_ip', { ip, port }),
+  retestIp: (ip: string, port: number, scanId?: string) =>
+    invoke<RetestOutcome>('retest_ip', { ip, port, scanId }),
   getHistory: (limit?: number) => invoke<ScanHistoryRow[]>('get_history', { limit }),
   deleteScan: (scanId: string) => invoke<void>('delete_scan', { scanId }),
   clearHistory: (scope: string) => invoke<void>('clear_history', { scope }),

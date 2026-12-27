@@ -57,6 +57,7 @@ import com.mikasa.optimizer.core.BridgeResult
 import com.mikasa.optimizer.core.HistoryRecord
 import com.mikasa.optimizer.core.MikasaEngineBridge
 import com.mikasa.optimizer.core.NetworkInfo
+import com.mikasa.optimizer.core.RegionCatalogSupport
 import com.mikasa.optimizer.core.ResultFilter
 import com.mikasa.optimizer.core.ScanLogEntry
 import com.mikasa.optimizer.core.ScanPhase
@@ -85,6 +86,7 @@ import com.mikasa.optimizer.ui.components.WinTextField
 import com.mikasa.optimizer.ui.navigation.AppDestination
 import com.mikasa.optimizer.ui.theme.Mikasa
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 private data class RegionOption(
     val code: String,
@@ -93,15 +95,20 @@ private data class RegionOption(
     val short: String,
 )
 
-private val Regions = listOf(
-    RegionOption("hk", "香港", "🇭🇰", "HK"),
-    RegionOption("tw", "台湾", "🇹🇼", "TW"),
-    RegionOption("jp", "日本", "🇯🇵", "JP"),
-    RegionOption("sg", "新加坡", "🇸🇬", "SG"),
-    RegionOption("kr", "韩国", "🇰🇷", "KR"),
-    RegionOption("fr", "法国", "🇫🇷", "FR"),
-    RegionOption("us", "美国", "🇺🇸", "US"),
-)
+private fun preferredRegionOptions(bridge: MikasaEngineBridge): List<RegionOption> {
+    val keys = bridge.preferredRegions
+        .ifEmpty { bridge.regionCatalog.take(RegionCatalogSupport.defaultPreferredKeys.size).map { it.key } }
+        .ifEmpty { RegionCatalogSupport.defaultPreferredKeys }
+    return keys.map { key ->
+        val item = bridge.regionCatalog.firstOrNull { it.key == key }
+        RegionOption(
+            code = key,
+            name = item?.name ?: bridge.regionLabel(key),
+            flag = item?.flag?.takeIf { it.isNotBlank() } ?: "🌐",
+            short = key.uppercase(Locale.US),
+        )
+    }
+}
 
 @Composable
 fun OverviewScreen(
@@ -112,7 +119,14 @@ fun OverviewScreen(
     val palette = Mikasa.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val selectedRegions = remember { mutableStateListOf("hk", "tw", "jp", "sg", "kr", "fr", "us") }
+    val regionOptions = remember(bridge.preferredRegions, bridge.regionCatalog) {
+        preferredRegionOptions(bridge)
+    }
+    val selectedRegions = remember(regionOptions) {
+        mutableStateListOf<String>().apply {
+            addAll(regionOptions.map { it.code })
+        }
+    }
     var port by rememberSaveable { mutableStateOf("443") }
     var concurrency by rememberSaveable { mutableStateOf("64") }
     var perRegionTop by rememberSaveable { mutableStateOf("20") }
@@ -233,7 +247,7 @@ fun OverviewScreen(
     }
 
     val totals = summarizeOverviewResults(snapshotResults, latestHistory)
-    val regionSummaries = aggregateOverviewRegions(snapshotResults)
+    val regionSummaries = aggregateOverviewRegions(snapshotResults, bridge.regionCatalog)
     val percent = when {
         progress.phase == ScanPhase.COMPLETED -> 100
         progress.total > 0 -> (progress.completed * 100 / progress.total).coerceIn(0, 100)
@@ -358,7 +372,7 @@ fun OverviewScreen(
                 onClick = ::beginScan,
             )
             Text(
-                text = "已选 ${selectedRegions.size} / 7 地区 · 端口 ${port.ifBlank { "443" }} · " +
+                text = "已选 ${selectedRegions.size} / ${regionOptions.size} 地区 · 端口 ${port.ifBlank { "443" }} · " +
                     "并发 ${concurrency.ifBlank { "64" }} · 每地区保留 ${perRegionTop.ifBlank { "20" }}",
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                 style = MaterialTheme.typography.labelSmall,
@@ -369,9 +383,9 @@ fun OverviewScreen(
         }
 
         MikasaCard {
-            SectionTitle("地区选择", "已选 ${selectedRegions.size} / 7")
+            SectionTitle("地区选择", "已选 ${selectedRegions.size} / ${regionOptions.size}")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Regions.chunked(2).forEach { pair ->
+                regionOptions.chunked(2).forEach { pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -403,7 +417,7 @@ fun OverviewScreen(
             ) {
                 TextAction("全部选择") {
                     selectedRegions.clear()
-                    Regions.forEach { selectedRegions.add(it.code) }
+                    regionOptions.forEach { selectedRegions.add(it.code) }
                 }
                 TextAction("取消选择") {
                     selectedRegions.clear()

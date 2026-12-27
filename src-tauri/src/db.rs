@@ -79,10 +79,38 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             source TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'passed',
             tested_at TEXT NOT NULL,
+            download_stability REAL NOT NULL DEFAULT 0,
+            retested_at TEXT NOT NULL DEFAULT '',
+            previous_speed_mb_s REAL,
+            speed_delta_pct REAL,
+            retest_status TEXT NOT NULL DEFAULT '',
+            retest_count INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(scan_id) REFERENCES scans(scan_id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_results_scan ON results(scan_id);
         CREATE INDEX IF NOT EXISTS idx_results_region ON results(region);
+        CREATE TABLE IF NOT EXISTS result_retests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id TEXT NOT NULL,
+            result_id INTEGER NOT NULL,
+            ip TEXT NOT NULL,
+            port INTEGER NOT NULL,
+            latency REAL NOT NULL DEFAULT 0,
+            jitter REAL NOT NULL DEFAULT 0,
+            speed_mb_s REAL NOT NULL DEFAULT 0,
+            speed_mbps REAL NOT NULL DEFAULT 0,
+            loss REAL NOT NULL DEFAULT 0,
+            stability REAL NOT NULL DEFAULT 0,
+            download_stability REAL NOT NULL DEFAULT 0,
+            previous_speed_mb_s REAL,
+            speed_delta_pct REAL,
+            status TEXT NOT NULL,
+            retest_status TEXT NOT NULL,
+            tested_at TEXT NOT NULL,
+            FOREIGN KEY(scan_id) REFERENCES scans(scan_id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_result_retests_scan ON result_retests(scan_id);
+        CREATE INDEX IF NOT EXISTS idx_result_retests_node ON result_retests(ip, port);
         CREATE TABLE IF NOT EXISTS url_sources (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             url TEXT NOT NULL UNIQUE,
@@ -132,6 +160,16 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         ("fail_count", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         ensure_column(conn, "candidates", name, ddl)?;
+    }
+    for (name, ddl) in [
+        ("download_stability", "REAL NOT NULL DEFAULT 0"),
+        ("retested_at", "TEXT NOT NULL DEFAULT ''"),
+        ("previous_speed_mb_s", "REAL"),
+        ("speed_delta_pct", "REAL"),
+        ("retest_status", "TEXT NOT NULL DEFAULT ''"),
+        ("retest_count", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        ensure_column(conn, "results", name, ddl)?;
     }
     // 旧数据没有版本信息，按字符串形式回填一次；IPv6 地址一定包含冒号。
     let _ = conn.execute(
@@ -247,9 +285,9 @@ fn upsert_candidates(
 ) -> Result<(usize, usize, Vec<CandidatePreview>, BTreeMap<String, usize>), String> {
     let mut added = 0usize;
     let mut updated = 0usize;
-    let mut unique: HashMap<String, CandidateSeed> = HashMap::new();
+    let mut unique: HashMap<(String, u16), CandidateSeed> = HashMap::new();
     for seed in seeds {
-        let key = format!("{}:{}", seed.ip, seed.port);
+        let key = (seed.ip.clone(), seed.port);
         unique
             .entry(key)
             .and_modify(|e| {
@@ -259,17 +297,45 @@ fn upsert_candidates(
             })
             .or_insert(seed);
     }
+    // 一次读出现有索引，避免万级来源逐条 SELECT 造成 N+1 SQLite 往返。
+    let existing_index: HashMap<(String, u16), (i64, String, String)> = {
+        let mut stmt = tx
+            .prepare("SELECT id, ip, port, sources, initial_region FROM candidates")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    (r.get::<_, String>(1)?, r.get::<_, i64>(2)? as u16),
+                    (
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                    ),
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut index = HashMap::with_capacity(16_384);
+        for row in rows {
+            let (key, value) = row.map_err(|e| e.to_string())?;
+            index.insert(key, value);
+        }
+        index
+    };
+    let mut update_stmt = tx
+        .prepare(
+            "UPDATE candidates SET sources=?1, initial_region=?2, last_seen=?3, ip_type=?4 WHERE id=?5",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut insert_stmt = tx
+        .prepare(
+            "INSERT INTO candidates(ip,port,sources,initial_region,first_seen,last_seen,last_status,ip_type,ip_version)
+             VALUES(?1,?2,?3,?4,?5,?5,'untested',?6,?7)",
+        )
+        .map_err(|e| e.to_string())?;
     let mut preview = Vec::new();
     let mut source_counts: BTreeMap<String, usize> = BTreeMap::new();
-    for seed in unique.into_values() {
-        let existing: Option<(i64, String, String)> = tx
-            .query_row(
-                "SELECT id, sources, initial_region FROM candidates WHERE ip=?1 AND port=?2",
-                params![seed.ip, seed.port],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
+    for ((ip, port), seed) in unique {
+        let existing = existing_index.get(&(ip.clone(), port));
         let sources: Vec<String> = seed.source.split('|').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
         for s in &sources {
             *source_counts.entry(s.clone()).or_insert(0) += 1;
@@ -281,44 +347,41 @@ fn upsert_candidates(
                     merged.push(s);
                 }
             }
-            let region = if old_region.is_empty() { seed.region.clone() } else { old_region };
+            let region = if old_region.is_empty() { seed.region.clone() } else { old_region.clone() };
             let merged_text = serde_json::to_string(&merged).unwrap_or_else(|_| "[]".into());
             let ip_type = classify_ip_type(&merged_text);
-            tx.execute(
-                "UPDATE candidates SET sources=?1, initial_region=?2, last_seen=?3, ip_type=?4 WHERE id=?5",
-                params![merged_text, region, now, ip_type, id],
-            )
+            update_stmt
+                .execute(params![merged_text, region, now, ip_type, id])
             .map_err(|e| e.to_string())?;
             updated += 1;
         } else {
             let sources_text = serde_json::to_string(&sources).unwrap_or_else(|_| "[]".into());
             let ip_type = classify_ip_type(&sources_text);
             let ip_version = if seed.ip.contains(':') { 6i64 } else { 4i64 };
-            tx.execute(
-                "INSERT INTO candidates(ip,port,sources,initial_region,first_seen,last_seen,last_status,ip_type,ip_version)
-                 VALUES(?1,?2,?3,?4,?5,?5,'untested',?6,?7)",
-                params![
+            insert_stmt
+                .execute(params![
                     seed.ip,
-                    seed.port as i64,
+                    port as i64,
                     sources_text,
                     seed.region,
                     now,
                     ip_type,
                     ip_version
-                ],
-            )
-            .map_err(|e| e.to_string())?;
+                ])
+                .map_err(|e| e.to_string())?;
             added += 1;
         }
         if preview.len() < 60 {
             preview.push(CandidatePreview {
                 ip: seed.ip,
-                port: seed.port,
+                port,
                 region: seed.region,
                 source: seed.source,
             });
         }
     }
+    drop(insert_stmt);
+    drop(update_stmt);
     Ok((added, updated, preview, source_counts))
 }
 
@@ -579,9 +642,16 @@ fn select_candidates_for_scan(mut all: Vec<Candidate>, request: &ScanRequest) ->
     group_order.push("__unlabeled".to_string());
     group_order.push("__other".to_string());
     for candidate in all {
-        let key = if selected.contains(&candidate.initial_region) {
-            candidate.initial_region.clone()
-        } else if candidate.initial_region.is_empty() {
+        let country = mikasa_core::region::candidate_region_for_scheduling(
+            &candidate.initial_region,
+            &candidate.last_colo,
+        );
+        let key = if selected
+            .iter()
+            .any(|region| region.eq_ignore_ascii_case(&country))
+        {
+            country
+        } else if country.is_empty() {
             "__unlabeled".to_string()
         } else {
             "__other".to_string()
@@ -615,6 +685,62 @@ fn select_candidates_for_scan(mut all: Vec<Candidate>, request: &ScanRequest) ->
         let take = quota
             .min(group.len())
             .min(budget);
+        if key == "__other" && take > 0 {
+            // 全球探索名额按真实初始国家轮转，避免某一国家的历史高分节点
+            // 吃光全部探索槽位；同一国家内部仍优先历史高分节点，质量不降。
+            let mut by_country: HashMap<String, Vec<Candidate>> = HashMap::new();
+            let mut country_order: Vec<String> = Vec::new();
+            for candidate in group {
+                let country = mikasa_core::region::candidate_region_for_scheduling(
+                    &candidate.initial_region,
+                    &candidate.last_colo,
+                );
+                let country = if country.is_empty() {
+                    "__unknown".to_string()
+                } else {
+                    country
+                };
+                if !by_country.contains_key(&country) {
+                    country_order.push(country.clone());
+                }
+                by_country.entry(country).or_default().push(candidate);
+            }
+            country_order.sort_by(|left, right| {
+                region_sort_position(left)
+                    .cmp(&region_sort_position(right))
+                    .then_with(|| left.cmp(right))
+            });
+            for rows in by_country.values_mut() {
+                sort_best_first(rows);
+                rows.reverse();
+            }
+            let mut picked = Vec::with_capacity(take);
+            while picked.len() < take {
+                let mut progressed = false;
+                for country in &country_order {
+                    if picked.len() >= take {
+                        break;
+                    }
+                    if let Some(candidate) = by_country
+                        .get_mut(country)
+                        .and_then(|rows| rows.pop())
+                    {
+                        picked.push(candidate);
+                        progressed = true;
+                    }
+                }
+                if !progressed {
+                    break;
+                }
+            }
+            for country in country_order {
+                if let Some(rows) = by_country.remove(&country) {
+                    leftovers.extend(rows);
+                }
+            }
+            chosen.extend(picked);
+            continue;
+        }
         chosen.extend(group.drain(..take));
         leftovers.extend(group);
     }
@@ -642,7 +768,7 @@ pub fn update_candidate_test(
         "UPDATE candidates SET last_status=?1,last_latency=?2,last_download_mb_s=?3,last_loss=?4,
          last_stability=?5,last_colo=?6,last_tested=?7,
          success_count=success_count + CASE WHEN ?1 IN ('passed','latency_below','speed_below') THEN 1 ELSE 0 END,
-         fail_count=fail_count + CASE WHEN ?1 IN ('tcp_failed','https_failed','latency_failed','colo_unmatched') THEN 1 ELSE 0 END
+         fail_count=fail_count + CASE WHEN ?1 IN ('tcp_failed','https_failed','latency_failed','colo_unmatched','download_failed','latency_unstable','speed_unstable') THEN 1 ELSE 0 END
          WHERE ip=?8 AND port=?9",
         params![status, latency, speed, loss, stability, colo, now_text(), ip, port as i64],
     )
@@ -681,10 +807,12 @@ pub fn finish_scan(
     Ok(())
 }
 
+const RESULT_COLUMNS: &str = "id,scan_id,rank,ip,port,region,colo,latency,jitter,speed_mb_s,speed_mbps,loss,stability,source,status,tested_at,download_stability,retested_at,previous_speed_mb_s,speed_delta_pct,retest_status,retest_count";
+
 pub fn insert_result(conn: &Connection, result: &ScanResult) -> Result<(), String> {
     conn.execute(
-        "INSERT INTO results(scan_id,rank,ip,port,region,colo,latency,jitter,speed_mb_s,speed_mbps,loss,stability,source,status,tested_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+        "INSERT INTO results(scan_id,rank,ip,port,region,colo,latency,jitter,speed_mb_s,speed_mbps,loss,stability,source,status,tested_at,download_stability,retested_at,previous_speed_mb_s,speed_delta_pct,retest_status,retest_count)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
         params![
             result.scan_id,
             result.rank as i64,
@@ -700,7 +828,13 @@ pub fn insert_result(conn: &Connection, result: &ScanResult) -> Result<(), Strin
             result.stability,
             result.source,
             result.status,
-            result.tested_at
+            result.tested_at,
+            result.download_stability,
+            result.retested_at,
+            result.previous_speed_mb_s,
+            result.speed_delta_pct,
+            result.retest_status,
+            result.retest_count as i64
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -708,8 +842,21 @@ pub fn insert_result(conn: &Connection, result: &ScanResult) -> Result<(), Strin
 }
 
 fn row_to_result(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScanResult> {
-    let region: String = row.get(5)?;
+    let stored_region: String = row.get(5)?;
     let colo: String = row.get(6)?;
+    // 旧版本把部分已能通过新 colo 目录识别的节点存成了 unknown/global。
+    // 读取时以真实 CF-RAY colo 为准重新映射，历史排名、导出与复测视图
+    // 就会自动获得正确国家，而无需改写用户旧数据库。
+    let stored_key = stored_region.trim().to_ascii_lowercase();
+    let legacy_group = stored_key.is_empty() || stored_key == "unknown" || stored_key == "global";
+    let region = if legacy_group && !colo.trim().is_empty() {
+        mikasa_core::region_for_any_colo(&colo)
+            .filter(|mapped| *mapped != "unknown")
+            .map(str::to_string)
+            .unwrap_or(stored_region)
+    } else {
+        stored_region
+    };
     Ok(ScanResult {
         id: row.get(0)?,
         scan_id: row.get(1)?,
@@ -728,27 +875,233 @@ fn row_to_result(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScanResult> {
         source: row.get(13)?,
         status: row.get(14)?,
         tested_at: row.get(15)?,
+        download_stability: row.get(16)?,
+        retested_at: row.get(17)?,
+        previous_speed_mb_s: row.get(18)?,
+        speed_delta_pct: row.get(19)?,
+        retest_status: row.get(20)?,
+        retest_count: row.get::<_, i64>(21)? as usize,
     })
 }
 
 pub fn list_results(conn: &Connection, scan_id: &str, region: &str) -> Result<Vec<ScanResult>, String> {
-    let mut sql = "SELECT id,scan_id,rank,ip,port,region,colo,latency,jitter,speed_mb_s,speed_mbps,
-                   loss,stability,source,status,tested_at FROM results WHERE scan_id=?1".to_string();
-    if !region.is_empty() && region != "all" {
-        sql.push_str(&format!(" AND region='{}'", region.replace('\'', "")));
-    }
-    sql.push_str(" ORDER BY region, rank ASC");
+    let sql = format!("SELECT {RESULT_COLUMNS} FROM results WHERE scan_id=?1 ORDER BY region, rank ASC");
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![scan_id], |r| row_to_result(r))
         .map_err(|e| e.to_string())?;
     let mut out: Vec<ScanResult> = rows.filter_map(|r| r.ok()).collect();
+    let filter = region.trim().to_ascii_lowercase();
+    if !filter.is_empty() && filter != "all" {
+        out.retain(|row| match filter.as_str() {
+            "global" => {
+                row.region != "unknown" && !mikasa_core::REGION_ORDER.contains(&row.region.as_str())
+            }
+            "unknown" => row.region == "unknown",
+            _ => row.region == filter,
+        });
+    }
     out.sort_by(|a, b| {
-        let ai = REGION_ORDER.iter().position(|x| *x == a.region).unwrap_or(99);
-        let bi = REGION_ORDER.iter().position(|x| *x == b.region).unwrap_or(99);
-        ai.cmp(&bi).then_with(|| a.rank.cmp(&b.rank))
+        region_sort_position(&a.region)
+            .cmp(&region_sort_position(&b.region))
+            .then_with(|| a.rank.cmp(&b.rank))
     });
     Ok(out)
+}
+
+pub fn find_result_for_retest(
+    conn: &Connection,
+    scan_id: Option<&str>,
+    ip: &str,
+    port: u16,
+) -> Result<Option<ScanResult>, String> {
+    let explicit = scan_id.map(str::trim).filter(|value| !value.is_empty());
+    if let Some(sid) = explicit {
+        return conn
+            .query_row(
+                &format!(
+                    "SELECT {RESULT_COLUMNS} FROM results WHERE scan_id=?1 AND ip=?2 AND port=?3 LIMIT 1"
+                ),
+                params![sid, ip, port as i64],
+                row_to_result,
+            )
+            .optional()
+            .map_err(|e| e.to_string());
+    }
+    if let Some(latest) = latest_scan_id(conn) {
+        if let Some(row) = conn
+            .query_row(
+                &format!(
+                    "SELECT {RESULT_COLUMNS} FROM results WHERE scan_id=?1 AND ip=?2 AND port=?3 LIMIT 1"
+                ),
+                params![latest, ip, port as i64],
+                row_to_result,
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(Some(row));
+        }
+    }
+    conn.query_row(
+        &format!(
+            "SELECT {RESULT_COLUMNS} FROM results WHERE ip=?1 AND port=?2 ORDER BY id DESC LIMIT 1"
+        ),
+        params![ip, port as i64],
+        row_to_result,
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+pub fn save_retest_result(conn: &Connection, result: &ScanResult) -> Result<(), String> {
+    conn.execute(
+        "UPDATE results SET rank=?1,region=?2,colo=?3,latency=?4,jitter=?5,speed_mb_s=?6,
+         speed_mbps=?7,loss=?8,stability=?9,source=?10,status=?11,tested_at=?12,
+         download_stability=?13,retested_at=?14,previous_speed_mb_s=?15,speed_delta_pct=?16,
+         retest_status=?17,retest_count=?18 WHERE id=?19",
+        params![
+            result.rank as i64,
+            result.region,
+            result.colo,
+            result.latency,
+            result.jitter,
+            result.speed_mb_s,
+            result.speed_mbps,
+            result.loss,
+            result.stability,
+            result.source,
+            result.status,
+            result.tested_at,
+            result.download_stability,
+            result.retested_at,
+            result.previous_speed_mb_s,
+            result.speed_delta_pct,
+            result.retest_status,
+            result.retest_count as i64,
+            result.id,
+        ],
+    )
+    .map_err(|e| format!("保存复测结果失败: {e}"))?;
+    conn.execute(
+        "INSERT INTO result_retests(scan_id,result_id,ip,port,latency,jitter,speed_mb_s,speed_mbps,
+         loss,stability,download_stability,previous_speed_mb_s,speed_delta_pct,status,retest_status,tested_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+        params![
+            result.scan_id,
+            result.id,
+            result.ip,
+            result.port as i64,
+            result.latency,
+            result.jitter,
+            result.speed_mb_s,
+            result.speed_mbps,
+            result.loss,
+            result.stability,
+            result.download_stability,
+            result.previous_speed_mb_s,
+            result.speed_delta_pct,
+            result.status,
+            result.retest_status,
+            result.tested_at,
+        ],
+    )
+    .map_err(|e| format!("记录复测历史失败: {e}"))?;
+    Ok(())
+}
+
+/// 复测可能让正式结果降级，也可能让参考结果重新达标；重新计算该轮各地区
+/// 正式结果的排名与汇总，避免界面顺序和历史统计继续使用复测前的旧值。
+pub fn rerank_scan_after_retest(
+    conn: &Connection,
+    scan_id: &str,
+    per_region_top: usize,
+    speed_limit_mb_s: f64,
+) -> Result<Vec<ScanResult>, String> {
+    let mut rows = list_results(conn, scan_id, "all")?;
+    let per_region_quota = per_region_top.max(1);
+    let mut by_region: HashMap<String, Vec<usize>> = HashMap::new();
+    for index in 0..rows.len() {
+        if rows[index].status == "passed" {
+            by_region
+                .entry(rows[index].region.clone())
+                .or_default()
+                .push(index);
+        } else {
+            rows[index].rank = 0;
+            conn.execute(
+                "UPDATE results SET rank=0 WHERE id=?1",
+                params![rows[index].id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    for indices in by_region.values_mut() {
+        indices.sort_by(|left, right| {
+            let left_score = mikasa_core::score_for(
+                rows[*left].speed_mb_s,
+                rows[*left].latency,
+                rows[*left].loss,
+                speed_limit_mb_s,
+            );
+            let right_score = mikasa_core::score_for(
+                rows[*right].speed_mb_s,
+                rows[*right].latency,
+                rows[*right].loss,
+                speed_limit_mb_s,
+            );
+            right_score
+                .partial_cmp(&left_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| rows[*right].speed_mb_s.total_cmp(&rows[*left].speed_mb_s))
+                .then_with(|| rows[*left].latency.total_cmp(&rows[*right].latency))
+        });
+        let preferred = mikasa_core::region::REGION_ORDER
+            .iter()
+            .any(|region| region == &rows[indices[0]].region);
+        let quota = if preferred {
+            per_region_quota
+        } else {
+            usize::MAX
+        };
+        for (rank, index) in indices.iter().enumerate() {
+            if rank < quota {
+                rows[*index].rank = rank + 1;
+                conn.execute(
+                    "UPDATE results SET rank=?1 WHERE id=?2",
+                    params![rows[*index].rank as i64, rows[*index].id],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                // 复测恢复的候选必须重新受首选地区正式配额约束，超出配额的
+                // 节点保留为参考结果，避免正式导出数量悄然膨胀。
+                rows[*index].rank = 0;
+                rows[*index].status = "quota_full".to_string();
+                conn.execute(
+                    "UPDATE results SET rank=0,status='quota_full' WHERE id=?1",
+                    params![rows[*index].id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    let passed: Vec<&ScanResult> = rows.iter().filter(|row| row.status == "passed").collect();
+    let avg_latency = if passed.is_empty() {
+        0.0
+    } else {
+        passed.iter().map(|row| row.latency).sum::<f64>() / passed.len() as f64
+    };
+    let avg_speed = if passed.is_empty() {
+        0.0
+    } else {
+        passed.iter().map(|row| row.speed_mb_s).sum::<f64>() / passed.len() as f64
+    };
+    conn.execute(
+        "UPDATE scans SET final_count=?1,avg_latency=?2,avg_speed=?3 WHERE scan_id=?4",
+        params![passed.len() as i64, avg_latency, avg_speed, scan_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows)
 }
 
 pub fn latest_scan_id(conn: &Connection) -> Option<String> {
@@ -872,7 +1225,11 @@ pub fn dashboard(conn: &Connection) -> Result<DashboardData, String> {
             }
         }
         let mut extra_rows: Vec<(String, Vec<&ScanResult>)> = extra_groups.into_iter().collect();
-        extra_rows.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+        extra_rows.sort_by(|a, b| {
+            region_sort_position(&a.0)
+                .cmp(&region_sort_position(&b.0))
+                .then_with(|| a.0.cmp(&b.0))
+        });
         for (key, rr) in extra_rows {
             if key.is_empty() {
                 continue;
@@ -1322,6 +1679,12 @@ mod tests {
             source: "test".to_string(),
             status: status.to_string(),
             tested_at: "2026-11-26 00:00:00".to_string(),
+            download_stability: 0.0,
+            retested_at: String::new(),
+            previous_speed_mb_s: None,
+            speed_delta_pct: None,
+            retest_status: String::new(),
+            retest_count: 0,
         }
     }
 
@@ -1353,6 +1716,49 @@ mod tests {
         assert_eq!(selected.len(), 4);
         assert!(selected.iter().any(|item| item.initial_region == "jp"));
         assert!(selected.iter().any(|item| item.initial_region == "hk"));
+    }
+
+    #[test]
+    fn scan_window_rotates_global_slots_across_countries() {
+        let mut pool: Vec<Candidate> = (1..=20)
+            .map(|id| candidate(id, "de", "passed", Some(12.0), Some(90.0)))
+            .collect();
+        pool.extend((21..=22).map(|id| candidate(id, "br", "", None, None)));
+        pool.extend((23..=24).map(|id| candidate(id, "jp", "", None, None)));
+
+        let selected = select_candidates_for_scan(pool, &request(&["hk"], 2, 10));
+
+        assert_eq!(selected.len(), 10);
+        assert!(selected.iter().any(|item| item.initial_region == "de"));
+        assert!(selected.iter().any(|item| item.initial_region == "br"));
+        assert!(
+            selected.iter().any(|item| item.initial_region == "jp"),
+            "unselected preferred and non-preferred countries must both get exploration slots"
+        );
+    }
+
+    #[test]
+    fn scan_window_rotates_unresolved_candidates_by_real_colo_country() {
+        let mut pool: Vec<Candidate> = (1..=20)
+            .map(|id| {
+                let mut item = candidate(id, "unknown", "passed", Some(90.0), Some(12.0));
+                item.last_colo = "FRA".to_string();
+                item
+            })
+            .collect();
+        let mut brazil = candidate(21, "unknown", "never", None, None);
+        brazil.last_colo = "GRU".to_string();
+        pool.push(brazil);
+        let mut japan = candidate(22, "global", "never", None, None);
+        japan.last_colo = "NRT".to_string();
+        pool.push(japan);
+
+        let selected = select_candidates_for_scan(pool, &request(&["hk"], 2, 10));
+
+        assert_eq!(selected.len(), 10);
+        assert!(selected.iter().any(|item| item.last_colo == "GRU"));
+        assert!(selected.iter().any(|item| item.last_colo == "NRT"));
+        assert!(selected.iter().any(|item| item.last_colo == "FRA"));
     }
 
     #[test]
@@ -1424,6 +1830,47 @@ mod tests {
     }
 
     #[test]
+    fn legacy_unknown_and_global_results_are_remapped_from_real_colo() {
+        let (conn, path) = temp_db();
+        let scan_id = "scan-legacy-region-test";
+        create_scan(&conn, scan_id, &request(&["hk"], 2, 8)).unwrap();
+
+        let mut lithuania = scan_result(scan_id, "198.51.100.20", "unknown", "passed", 55.0, 9.0);
+        lithuania.colo = "VNO".to_string();
+        insert_result(&conn, &lithuania).unwrap();
+
+        let mut kazakhstan = scan_result(scan_id, "198.51.100.21", "global", "passed", 65.0, 8.0);
+        kazakhstan.colo = "NQZ".to_string();
+        insert_result(&conn, &kazakhstan).unwrap();
+
+        let all = list_results(&conn, scan_id, "all").unwrap();
+        assert_eq!(all.len(), 2);
+        let lt_row = all
+            .iter()
+            .find(|row| row.ip == "198.51.100.20")
+            .expect("lithuania row");
+        assert_eq!(lt_row.region, "lt");
+        assert!(lt_row.region_name.contains("立陶宛"));
+        let kz_row = all
+            .iter()
+            .find(|row| row.ip == "198.51.100.21")
+            .expect("kazakhstan row");
+        assert_eq!(kz_row.region, "kz");
+        assert!(kz_row.region_name.contains("哈萨克斯坦"));
+
+        let lt = list_results(&conn, scan_id, "lt").unwrap();
+        assert_eq!(lt.len(), 1);
+        assert_eq!(lt[0].ip, "198.51.100.20");
+        assert!(list_results(&conn, scan_id, "unknown").unwrap().is_empty());
+        let global = list_results(&conn, scan_id, "global").unwrap();
+        assert_eq!(global.len(), 2);
+        assert!(global.iter().all(|row| row.region != "global" && row.region != "unknown"));
+
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn replacing_scoped_source_preserves_shared_and_unrelated_candidates() {
         let (mut conn, path) = temp_db();
         insert_candidates(
@@ -1481,6 +1928,82 @@ mod tests {
         assert!(rows.iter().any(|row| row.ip == "198.51.100.12"));
         assert!(rows.iter().any(|row| row.ip == "198.51.100.13"));
 
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn retest_rerank_reapplies_preferred_region_quota() {
+        let (conn, path) = temp_db();
+        let scan_id = "scan-retest-quota";
+        create_scan(&conn, scan_id, &request(&["jp"], 2, 8)).unwrap();
+        for (index, (ip, speed)) in [
+            ("198.51.100.21", 22.0),
+            ("198.51.100.22", 18.0),
+            ("198.51.100.23", 12.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut row = scan_result(scan_id, ip, "jp", "passed", 50.0, speed);
+            row.rank = index + 1;
+            insert_result(&conn, &row).unwrap();
+        }
+        insert_result(
+            &conn,
+            &scan_result(scan_id, "198.51.100.24", "de", "passed", 90.0, 9.0),
+        )
+        .unwrap();
+
+        let rows = rerank_scan_after_retest(&conn, scan_id, 2, 1.0).unwrap();
+        let passed_jp = rows
+            .iter()
+            .filter(|row| row.region == "jp" && row.status == "passed")
+            .count();
+        let quota_jp = rows
+            .iter()
+            .filter(|row| row.region == "jp" && row.status == "quota_full")
+            .count();
+        assert_eq!(passed_jp, 2);
+        assert_eq!(quota_jp, 1);
+        assert!(rows
+            .iter()
+            .find(|row| row.region == "de")
+            .is_some_and(|row| row.status == "passed"));
+
+        let scan = get_scan(&conn, scan_id).unwrap().unwrap();
+        assert_eq!(scan.final_count, 3);
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn bulk_import_twelve_thousand_candidates_stays_fast() {
+        let (mut conn, path) = temp_db();
+        let seeds: Vec<CandidateSeed> = (0..12_000)
+            .map(|index| CandidateSeed {
+                ip: format!("198.51.{}.{}", (index / 250) % 256, (index % 250) + 1),
+                port: 443,
+                source: format!("source-{}", index % 4),
+                region: ["hk", "jp", "us", "de", "unknown"][index % 5].to_string(),
+            })
+            .collect();
+
+        let started = std::time::Instant::now();
+        let imported = insert_candidates(&mut conn, seeds).unwrap();
+        let import_elapsed = started.elapsed();
+        eprintln!("bulk import 12000 candidates took {import_elapsed:?}");
+        assert_eq!(imported.added, 12_000);
+        assert!(
+            import_elapsed < std::time::Duration::from_secs(10),
+            "12000 candidate import should not block for long: {import_elapsed:?}"
+        );
+
+        let started = std::time::Instant::now();
+        let data = dashboard(&conn).unwrap();
+        let dashboard_elapsed = started.elapsed();
+        eprintln!("dashboard with 12000 candidates took {dashboard_elapsed:?}");
+        assert_eq!(data.total_candidates, 12_000);
         drop(conn);
         let _ = std::fs::remove_file(path);
     }

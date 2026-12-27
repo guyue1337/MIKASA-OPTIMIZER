@@ -6,6 +6,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+const MAX_HTTPS_PROBE_CONCURRENCY: usize = 24;
+const MAX_STABILITY_PROBE_CONCURRENCY: usize = 12;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanLogEvent {
@@ -105,6 +108,27 @@ pub fn selected_regions(request: &ScanRequest) -> Vec<String> {
             .cloned()
             .collect()
     }
+}
+
+/// HTTPS/colo/延迟阶段的最大并发。
+///
+/// 该阶段复用同一节点 pinned 连接，请求体仅数百字节；在用户配置的并发范围
+/// 内按一半扩展并设置上限，避免固定 10 并发让万级候选长时间排队，同时防止
+/// 同时建立过多 TLS 连接干扰延迟采样。
+pub fn https_probe_concurrency(configured: usize) -> usize {
+    let configured = configured.max(1);
+    (configured / 2)
+        .clamp(1, MAX_HTTPS_PROBE_CONCURRENCY)
+        .min(configured)
+}
+
+/// 稳定性复测阶段每个节点仅执行少量真实 HTTPS 请求，可按配置并发适度放大，
+/// 不改变每轮请求次数、成功率口径或超时预算。
+pub fn stability_probe_concurrency(configured: usize) -> usize {
+    let configured = configured.max(1);
+    (configured / 4)
+        .clamp(1, MAX_STABILITY_PROBE_CONCURRENCY)
+        .min(configured)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -234,6 +258,12 @@ mod tests {
             source: "test".to_string(),
             status: "passed".to_string(),
             tested_at: String::new(),
+            download_stability: 0.0,
+            retested_at: String::new(),
+            previous_speed_mb_s: None,
+            speed_delta_pct: None,
+            retest_status: String::new(),
+            retest_count: 0,
         }
     }
 
@@ -344,5 +374,20 @@ mod tests {
         assert!(!paused.load(Ordering::Relaxed));
         control.cancel();
         assert!(control.is_cancelled());
+    }
+
+    #[test]
+    fn probe_concurrency_scales_without_exceeding_configured_limit() {
+        assert_eq!(https_probe_concurrency(0), 1);
+        assert_eq!(https_probe_concurrency(1), 1);
+        assert_eq!(https_probe_concurrency(8), 4);
+        assert_eq!(https_probe_concurrency(64), 24);
+        assert_eq!(https_probe_concurrency(512), 24);
+
+        assert_eq!(stability_probe_concurrency(0), 1);
+        assert_eq!(stability_probe_concurrency(1), 1);
+        assert_eq!(stability_probe_concurrency(16), 4);
+        assert_eq!(stability_probe_concurrency(64), 12);
+        assert_eq!(stability_probe_concurrency(512), 12);
     }
 }

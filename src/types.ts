@@ -182,6 +182,12 @@ export interface ScanResult {
   source: string
   status: string
   testedAt: string
+  downloadStability: number
+  retestedAt: string
+  previousSpeedMbS: number | null
+  speedDeltaPct: number | null
+  retestStatus: string
+  retestCount: number
   rounds?: TestRound[]
 }
 
@@ -424,6 +430,7 @@ export interface RegistryDiscovery {
 export interface BootstrapData {
   settings: AppSettings
   regions: RegionInfo[]
+  regionCatalog: RegionInfo[]
   dashboard: DashboardData
   sourceCounts: Record<string, number>
   sourceStats: SourceOverview[]

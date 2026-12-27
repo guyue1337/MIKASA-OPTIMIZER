@@ -2,6 +2,7 @@ package com.mikasa.optimizer.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,10 +11,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Leaderboard
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mikasa.optimizer.core.BridgeResult
 import com.mikasa.optimizer.core.MikasaEngineBridge
+import com.mikasa.optimizer.core.RegionCatalogSupport
 import com.mikasa.optimizer.core.ResultFilter
 import com.mikasa.optimizer.core.ScanProgress
 import com.mikasa.optimizer.core.ScanResultItem
@@ -45,19 +48,13 @@ import com.mikasa.optimizer.ui.components.ScreenHeader
 import com.mikasa.optimizer.ui.components.SectionTitle
 import com.mikasa.optimizer.ui.components.StatusPill
 import com.mikasa.optimizer.ui.components.WinChip
+import com.mikasa.optimizer.ui.components.WinGhostButton
 import com.mikasa.optimizer.ui.theme.Mikasa
+import com.mikasa.optimizer.ui.theme.MikasaPalette
+import kotlinx.coroutines.launch
+import java.time.Duration
+import java.time.LocalDateTime
 import java.util.Locale
-
-private val RankingRegions = listOf(
-    null to "全部",
-    "hk" to "香港",
-    "tw" to "台湾",
-    "jp" to "日本",
-    "sg" to "新加坡",
-    "kr" to "韩国",
-    "fr" to "法国",
-    "us" to "美国",
-)
 
 private val SortOptions = listOf(
     "score" to "综合评分",
@@ -66,50 +63,165 @@ private val SortOptions = listOf(
     "loss" to "丢包率",
 )
 
+private const val RETEST_INTERVAL_HOURS = 24L
+private const val MAX_BATCH_RETESTS = 12
+private const val RESULT_PAGE_SIZE = 40
+
 @Composable
 fun RankingsScreen(
     bridge: MikasaEngineBridge,
     onMessage: (String) -> Unit,
 ) {
     val palette = Mikasa.palette
+    val scope = rememberCoroutineScope()
+    val preferredRegions = remember(bridge.preferredRegions, bridge.regionCatalog) {
+        val keys = bridge.preferredRegions
+            .ifEmpty { bridge.regionCatalog.take(RegionCatalogSupport.defaultPreferredKeys.size).map { it.key } }
+            .ifEmpty { RegionCatalogSupport.defaultPreferredKeys }
+        keys.map { key -> key to bridge.regionLabel(key) }
+    }
+    val preferredRegionKeys = remember(preferredRegions) {
+        preferredRegions.map { it.first }.toSet()
+    }
     var selectedRegion by remember { mutableStateOf<String?>(null) }
     var sortBy by remember { mutableStateOf("score") }
-    var results by remember { mutableStateOf<List<ScanResultItem>>(emptyList()) }
+    var allResults by remember { mutableStateOf<List<ScanResultItem>>(emptyList()) }
     var loadedOnce by remember { mutableStateOf(false) }
+    var reloadVersion by remember { mutableStateOf(0) }
+    var retestingKey by remember { mutableStateOf<String?>(null) }
+    var batchRunning by remember { mutableStateOf(false) }
+    var batchDone by remember { mutableStateOf(0) }
+    var batchTotal by remember { mutableStateOf(0) }
+    var visibleLimit by remember { mutableStateOf(RESULT_PAGE_SIZE) }
     val progress: ScanProgress by bridge.observeScanProgress()
         .collectAsState(initial = ScanProgress())
+    val scanRunning = progress.isRunning
 
-    LaunchedEffect(bridge, selectedRegion, sortBy, progress.phase, progress.passed) {
+    suspend fun reload() {
         when (
             val result = bridge.getResults(
-                ResultFilter(
-                    region = selectedRegion,
-                    sortBy = sortBy,
-                    descending = true,
-                ),
+                ResultFilter(sortBy = sortBy, descending = true),
             )
         ) {
-            is BridgeResult.Success -> results = result.value
-            else -> results = emptyList()
+            is BridgeResult.Success -> allResults = result.value
+            is BridgeResult.Failure -> {
+                allResults = emptyList()
+                onMessage(result.message)
+            }
+            is BridgeResult.Unavailable -> {
+                allResults = emptyList()
+                onMessage(result.message)
+            }
         }
         loadedOnce = true
+    }
+
+    suspend fun executeRetest(item: ScanResultItem): Boolean {
+        val key = item.nodeKey()
+        retestingKey = key
+        return try {
+            when (val result = bridge.retestResult(item.ip, item.port)) {
+                is BridgeResult.Success -> {
+                    val outcome = result.value
+                    val updated = outcome.result
+                    if (updated != null) {
+                        allResults = allResults.map { current ->
+                            if (current.nodeKey() == key) {
+                                updated.copy(rounds = outcome.rounds)
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                    onMessage(outcome.message)
+                    reloadVersion += 1
+                    outcome.ok
+                }
+                is BridgeResult.Failure -> {
+                    onMessage(result.message)
+                    false
+                }
+                is BridgeResult.Unavailable -> {
+                    onMessage(result.message)
+                    false
+                }
+            }
+        } finally {
+            retestingKey = null
+        }
+    }
+
+    LaunchedEffect(bridge, sortBy, progress.phase, progress.passed, reloadVersion) {
+        reload()
+    }
+
+    val extraRegions = remember(allResults, bridge.regionCatalog, preferredRegionKeys) {
+        allResults
+            .groupBy { it.region.trim().lowercase(Locale.US).ifBlank { "unknown" } }
+            .filterKeys {
+                it !in preferredRegionKeys && it != "unknown" && it != "global" && it.isNotBlank()
+            }
+            .map { (key, rows) ->
+                val catalogLabel = bridge.regionCatalog.firstOrNull { it.key == key }?.name
+                val storedLabel = rows.firstOrNull()?.regionName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && it != "未知地区" && it != key.uppercase(Locale.US) }
+                key to (catalogLabel ?: storedLabel ?: bridge.regionLabel(key))
+            }
+            .sortedWith(
+                compareBy<Pair<String, String>> { bridge.regionSortPosition(it.first) }
+                    .thenBy { it.first },
+            )
+    }
+    val visibleResults = remember(allResults, selectedRegion, preferredRegionKeys) {
+        allResults.filter { item ->
+            val key = item.region.trim().lowercase(Locale.US).ifBlank { "unknown" }
+            when (selectedRegion) {
+                null, "all" -> true
+                "global" -> key !in preferredRegionKeys && key != "unknown"
+                "unknown" -> key == "unknown"
+                else -> key == selectedRegion
+            }
+        }
+    }
+    val targetsForBatch = remember(visibleResults) {
+        visibleResults
+            .filter { it.status.equals("passed", ignoreCase = true) && it.needsRetest() }
+            .take(MAX_BATCH_RETESTS)
+    }
+    val degradedCount = visibleResults.count {
+        it.status.equals("passed", ignoreCase = true) &&
+            (it.retestStatus.equals("degraded", ignoreCase = true) || it.isStale())
+    }
+    val shownResults = remember(visibleResults, visibleLimit) {
+        visibleResults.take(visibleLimit)
+    }
+
+    LaunchedEffect(selectedRegion, sortBy, reloadVersion) {
+        visibleLimit = RESULT_PAGE_SIZE
     }
 
     ScreenColumn {
         ScreenHeader(
             title = "地区排名",
-            subtitle = "从最好结果开始，按综合评分、延迟、下载速度或丢包率查看",
+            subtitle = "真实 colo 识别国家与城市；支持两次下载复测、降速提醒与过期节点复测",
             trailing = {
                 StatusPill(
-                    text = if (results.isEmpty()) "暂无结果" else "${results.size} 条",
-                    tone = if (results.isEmpty()) palette.pink else palette.green,
+                    text = if (visibleResults.isEmpty()) "暂无结果" else "${visibleResults.size} 条",
+                    tone = if (visibleResults.isEmpty()) palette.pink else palette.green,
                 )
             },
         )
 
         MikasaCard {
-            SectionTitle("地区筛选", "七地区与全球补充")
-            RankingRegions.chunked(4).forEach { rowItems ->
+            SectionTitle("地区筛选", "首选地区 · 全球真实 colo · 未知地区")
+            val baseRegions: List<Pair<String?, String>> = buildList {
+                add(null to "全部")
+                preferredRegions.forEach { (key, label) -> add(key to label) }
+                add("global" to "全球其他")
+                add("unknown" to "未知地区")
+            }
+            baseRegions.chunked(4).forEach { rowItems ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -127,7 +239,25 @@ fun RankingsScreen(
                     }
                 }
             }
-            SectionTitle("排序方式", "不改写核心评分")
+            if (extraRegions.isNotEmpty()) {
+                SectionTitle("全球其他已识别地区", "${extraRegions.size} 个国家 / 地区")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    extraRegions.forEach { (code, label) ->
+                        WinChip(
+                            text = label,
+                            selected = selectedRegion == code,
+                            onClick = { selectedRegion = code },
+                        )
+                    }
+                }
+            }
+
+            SectionTitle("排序方式", if (sortBy == "download") "速度优先" else "真实指标")
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -141,7 +271,10 @@ fun RankingsScreen(
                     )
                 }
             }
-            InlineInfo("排序与评分只使用核心返回结果，Android 不复制或改动桌面评分公式。")
+            InlineInfo(
+                "正式通过的结果始终排在参考结果之前。安卓复测使用与桌面相同的双下载样本：" +
+                    "两次完整测速取均值，并要求一致率不低于 60%，不会为了提速缩短下载时间。",
+            )
         }
 
         MikasaCard {
@@ -154,15 +287,80 @@ fun RankingsScreen(
                     else -> "综合评分优先"
                 },
             )
-            if (results.isEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WinGhostButton(
+                    text = when {
+                        batchRunning -> "复测中 $batchDone/$batchTotal"
+                        degradedCount > 0 -> "复测降速/过期 ($degradedCount)"
+                        else -> "复测降速/过期"
+                    },
+                    onClick = {
+                        if (targetsForBatch.isEmpty()) {
+                            onMessage("当前列表没有降速或超过 24 小时未复测的正式结果")
+                        } else {
+                            scope.launch {
+                                batchRunning = true
+                                batchTotal = targetsForBatch.size
+                                batchDone = 0
+                                var passed = 0
+                                for (item in targetsForBatch) {
+                                    if (executeRetest(item)) passed += 1
+                                    batchDone += 1
+                                }
+                                batchRunning = false
+                                onMessage(
+                                    "批量复测完成：通过 $passed，未通过 ${targetsForBatch.size - passed}",
+                                )
+                            }
+                        }
+                    },
+                    enabled = !scanRunning && !batchRunning && retestingKey == null,
+                )
+                WinGhostButton(
+                    text = "刷新",
+                    onClick = { reloadVersion += 1 },
+                    enabled = !batchRunning && retestingKey == null,
+                    icon = Icons.Outlined.Refresh,
+                )
+            }
+            Text(
+                text = if (scanRunning) {
+                    "扫描任务运行中，结束后才能复测，避免带宽竞争影响结果。"
+                } else {
+                    "批量复测最多 ${MAX_BATCH_RETESTS} 条，依次单线程执行以保持速度准确；单条约需 25–35 秒。"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (scanRunning) palette.amber else palette.text2,
+            )
+            if (!loadedOnce || visibleResults.isEmpty()) {
                 EmptyState(
                     title = if (loadedOnce) "本轮暂无排名结果" else "正在读取结果",
-                    detail = "完成一轮扫描后，这里会从最好的 IP 开始显示地区、延迟、速度与稳定性",
+                    detail = "完成一轮扫描后，这里会从最好的 IP 开始显示地区、延迟、速度、稳定性与复测状态",
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    results.forEachIndexed { index, item ->
-                        ResultCard(index = index + 1, item = item)
+                    shownResults.forEachIndexed { index, item ->
+                        ResultCard(
+                            index = index + 1,
+                            item = item,
+                            retesting = retestingKey == item.nodeKey(),
+                            retestEnabled = !scanRunning && !batchRunning && retestingKey == null,
+                            onRetest = {
+                                scope.launch {
+                                    executeRetest(item)
+                                }
+                            },
+                        )
+                    }
+                    if (visibleResults.size > shownResults.size) {
+                        WinGhostButton(
+                            text = "再显示 ${minOf(RESULT_PAGE_SIZE, visibleResults.size - shownResults.size)} 条（${shownResults.size}/${visibleResults.size}）",
+                            onClick = { visibleLimit += RESULT_PAGE_SIZE },
+                        )
                     }
                 }
             }
@@ -170,10 +368,56 @@ fun RankingsScreen(
     }
 }
 
+private fun ScanResultItem.nodeKey(): String = "$ip:$port"
+
+private fun parseLocalTime(text: String?): LocalDateTime? {
+    val normalized = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return runCatching { LocalDateTime.parse(normalized.replace(' ', 'T')) }.getOrNull()
+}
+
+private fun ScanResultItem.latestTestTime(): LocalDateTime? =
+    parseLocalTime(retestedAt) ?: parseLocalTime(testedAt)
+
+private fun ScanResultItem.isStale(): Boolean {
+    val tested = latestTestTime() ?: return false
+    return Duration.between(tested, LocalDateTime.now()).toHours() >= RETEST_INTERVAL_HOURS
+}
+
+private fun ScanResultItem.needsRetest(): Boolean =
+    retestStatus.equals("degraded", ignoreCase = true) || isStale()
+
+private fun statusLabel(status: String): String = when (status.lowercase(Locale.US)) {
+    "passed" -> "可用"
+    "latency_below" -> "未达延迟"
+    "speed_below" -> "速度偏低"
+    "latency_unstable" -> "延迟不稳"
+    "speed_unstable" -> "速度不稳"
+    "latency_failed" -> "延迟失败"
+    "download_failed" -> "下载失败"
+    "quota_full" -> "超出配额"
+    "https_failed" -> "HTTPS 失败"
+    "failed" -> "复测失败"
+    "" -> "参考"
+    else -> status
+}
+
+private fun statusTone(status: String, palette: MikasaPalette): Color = when (status.lowercase(Locale.US)) {
+    "passed" -> palette.green
+    "speed_below", "latency_below", "quota_full" -> palette.amber
+    "latency_unstable", "speed_unstable" -> palette.pink
+    else -> palette.red
+}
+
+private fun formatDelta(value: Double): String =
+    String.format(Locale.US, "%+.0f%%", value)
+
 @Composable
 private fun ResultCard(
     index: Int,
     item: ScanResultItem,
+    retesting: Boolean,
+    retestEnabled: Boolean,
+    onRetest: () -> Unit,
 ) {
     val palette = Mikasa.palette
     val tone = when (index) {
@@ -182,6 +426,15 @@ private fun ResultCard(
         3 -> palette.violet
         else -> palette.blue
     }
+    val degraded = item.retestStatus.equals("degraded", ignoreCase = true)
+    val stale = item.isStale()
+    val locationParts = buildList {
+        item.regionName.trim().takeIf { it.isNotEmpty() }?.let(::add)
+        val city = item.city?.trim().orEmpty()
+        if (city.isNotEmpty() && none { it.contains(city) }) add(city)
+        item.colo?.trim().orEmpty().takeIf { it.isNotEmpty() }?.let(::add)
+    }.joinToString(" · ").ifBlank { "地区待识别" }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -196,7 +449,9 @@ private fun ResultCard(
             )
             .border(
                 1.dp,
-                if (index <= 3) tone.copy(alpha = 0.22f) else palette.line,
+                if (degraded) palette.pink.copy(alpha = 0.4f)
+                else if (index <= 3) tone.copy(alpha = 0.22f)
+                else palette.line,
                 RoundedCornerShape(12.dp),
             )
             .padding(12.dp),
@@ -234,21 +489,30 @@ private fun ResultCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = listOfNotNull(
-                            item.region.ifBlank { null },
-                            item.city,
-                            item.colo,
-                        ).joinToString(" · ").ifBlank { "地区待识别" },
+                        text = locationParts,
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.text2,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                StatusPill(
-                    text = if (item.status.equals("passed", ignoreCase = true)) "可用" else item.status,
-                    tone = if (item.status.equals("passed", ignoreCase = true)) palette.green else palette.pink,
-                )
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    StatusPill(
+                        text = statusLabel(item.status),
+                        tone = statusTone(item.status, palette),
+                    )
+                    when {
+                        degraded -> StatusPill(
+                            text = "降速 " + (item.speedDeltaPct?.let(::formatDelta) ?: "明显"),
+                            tone = palette.pink,
+                        )
+                        stale -> StatusPill(text = "超过 24h", tone = palette.amber)
+                        item.retestCount > 0 -> StatusPill(text = "已复测", tone = palette.cyan)
+                    }
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -278,15 +542,51 @@ private fun ResultCard(
                 )
             }
             Text(
-                text = "稳定性 " + (
-                    item.stabilityPercent?.let {
-                        String.format(Locale.US, "%.0f%%", it)
-                    } ?: "—"
-                    ),
+                text = buildString {
+                    append("真连接稳定性 ")
+                    append(
+                        item.stabilityPercent?.let {
+                            String.format(Locale.US, "%.0f%%", it)
+                        } ?: "—",
+                    )
+                    if ((item.downloadStability ?: 0.0) > 0.0) {
+                        append(" · 两次下载一致率 ")
+                        append(String.format(Locale.US, "%.0f%%", item.downloadStability))
+                    }
+                    if (item.speedDeltaPct != null && !degraded) {
+                        append(" · 较上次 ")
+                        append(formatDelta(item.speedDeltaPct))
+                    }
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.text2,
-                maxLines = 1,
+                color = if (degraded) palette.pink else palette.text2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = buildString {
+                        append(if (item.retestCount > 0) "上次复测 " else "本轮测试 ")
+                        append(item.latestTestTime()?.toString()?.replace('T', ' ') ?: "时间未知")
+                        if (item.retestCount > 0) append(" · 第 ${item.retestCount} 次")
+                    },
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.text3,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                WinGhostButton(
+                    text = if (retesting) "复测中…" else "复测下载/延迟",
+                    onClick = onRetest,
+                    enabled = retestEnabled,
+                    icon = Icons.Outlined.Refresh,
+                )
+            }
         }
     }
 }

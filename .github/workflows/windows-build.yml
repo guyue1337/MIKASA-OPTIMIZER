@@ -42,6 +42,8 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
       - name: Build NSIS installer
+        env:
+          MIKASA_DONATE_KEY: ${{ secrets.MIKASA_DONATE_KEY }}
         run: npm run tauri build -- --bundles nsis
 
       - name: Collect build metadata

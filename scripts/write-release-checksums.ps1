@@ -41,6 +41,22 @@ if ($files.Count -ne $assetNames.Count) {
     throw "Expected $($assetNames.Count) release assets for version $Version, found $($files.Count)."
 }
 
+# iOS IPA is built on a macOS runner and may arrive later; include it when present.
+$optionalIpaNames = @(
+    "MIKASA_OPTIMIZER_${Version}_ios.ipa",
+    "MIKASA_OPTIMIZER_${Version}_ios-unsigned.ipa"
+)
+foreach ($name in $optionalIpaNames) {
+    $path = Join-Path $directory $name
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $item = Get-Item -LiteralPath $path
+        if ($item.Length -le 0) {
+            throw "Release asset is empty: $path"
+        }
+        $files += $item
+    }
+}
+
 $lines = foreach ($file in $files) {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
     "$hash  $($file.Name)"

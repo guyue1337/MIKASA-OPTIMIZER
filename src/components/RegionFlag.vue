@@ -6,10 +6,10 @@ withDefaults(defineProps<{ code: string; width?: number }>(), { width: 28 })
 
 <template>
   <span
-    v-if="code === 'global' || code === 'unknown'"
+    v-if="code === 'global' || code === 'unknown' || code === 'all'"
     class="region-emoji"
     :style="{ width: `${width}px`, height: `${Math.round(width * 0.72)}px` }"
-  >{{ code === 'global' ? '🌐' : '❓' }}</span>
+  >{{ code === 'global' ? '🌐' : code === 'all' ? '🌍' : '❓' }}</span>
   <span
     v-else
     class="fi region-flag-icon"

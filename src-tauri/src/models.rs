@@ -2,9 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub use mikasa_core::region::{
-    colo_city, global_region_for_colo, group_for_region, node_display_name, region_colos,
-    region_flag, region_for_any_colo, region_for_colo, region_name, region_options, RegionInfo,
-    GLOBAL_REGION_ORDER, REGION_ORDER,
+    all_region_options, colo_city, global_region_for_colo, global_region_options,
+    group_for_region, is_known_region, node_display_name, region_colos, region_flag,
+    region_for_any_colo, region_for_colo, region_key_for_code, region_name, region_options,
+    region_sort_position, RegionInfo, GLOBAL_REGION_ORDER, REGION_ORDER,
 };
 
 #[cfg(test)]
@@ -342,7 +343,12 @@ mod legacy_regions {
         for key in REGION_ORDER {
             assert_eq!(region_name(key), mikasa_core::region::region_name(key));
             assert_eq!(region_flag(key), mikasa_core::region::region_flag(key));
-            assert_eq!(region_colos(key), mikasa_core::region::region_colos(key));
+            for colo in region_colos(key) {
+                assert!(
+                    mikasa_core::region::region_colos(key).contains(colo),
+                    "shared catalog should retain legacy colo {colo} for {key}"
+                );
+            }
         }
         for colo in ["HKG", "NRT", "FRA", "LAX", "AKL", "ZZZ", ""] {
             assert_eq!(colo_city(colo), mikasa_core::region::colo_city(colo));
@@ -357,11 +363,11 @@ mod legacy_regions {
         }
         let legacy = region_options()
             .into_iter()
-            .map(|item| (item.key, item.name, item.flag, item.colos))
+            .map(|item| (item.key, item.name, item.flag))
             .collect::<Vec<_>>();
         let shared = mikasa_core::region::region_options()
             .into_iter()
-            .map(|item| (item.key, item.name, item.flag, item.colos))
+            .map(|item| (item.key, item.name, item.flag))
             .collect::<Vec<_>>();
         assert_eq!(legacy, shared);
     }
@@ -633,6 +639,18 @@ pub struct ScanResult {
     pub source: String,
     pub status: String,
     pub tested_at: String,
+    #[serde(default)]
+    pub download_stability: f64,
+    #[serde(default)]
+    pub retested_at: String,
+    #[serde(default)]
+    pub previous_speed_mb_s: Option<f64>,
+    #[serde(default)]
+    pub speed_delta_pct: Option<f64>,
+    #[serde(default)]
+    pub retest_status: String,
+    #[serde(default)]
+    pub retest_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

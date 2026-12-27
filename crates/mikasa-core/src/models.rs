@@ -347,6 +347,18 @@ pub struct ScanResult {
     pub source: String,
     pub status: String,
     pub tested_at: String,
+    #[serde(default)]
+    pub download_stability: f64,
+    #[serde(default)]
+    pub retested_at: String,
+    #[serde(default)]
+    pub previous_speed_mb_s: Option<f64>,
+    #[serde(default)]
+    pub speed_delta_pct: Option<f64>,
+    #[serde(default)]
+    pub retest_status: String,
+    #[serde(default)]
+    pub retest_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -471,6 +483,12 @@ mod tests {
             source: "cloudflare".to_string(),
             status: "passed".to_string(),
             tested_at: "2026-11-30 10:00:00".to_string(),
+            download_stability: 0.0,
+            retested_at: String::new(),
+            previous_speed_mb_s: None,
+            speed_delta_pct: None,
+            retest_status: String::new(),
+            retest_count: 0,
         }
     }
 

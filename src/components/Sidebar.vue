@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import {
   House,
@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Heart,
   ChevronRight,
+  X,
 } from '@lucide/vue'
 import { state, isScanActive, type ViewKey } from '../store'
 import mikasaChild from '../assets/young-mikasa-rail.png'
@@ -51,11 +52,27 @@ function go(key: ViewKey) {
     })
   }
   state.activeView = key
+  state.mobileNavOpen = false
 }
+
+watch(
+  () => state.activeView,
+  () => {
+    state.mobileNavOpen = false
+  },
+)
 </script>
 
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" :class="{ open: state.mobileNavOpen }">
+    <button
+      class="sidebar-close"
+      type="button"
+      aria-label="关闭导航菜单"
+      @click="state.mobileNavOpen = false"
+    >
+      <X :size="18" />
+    </button>
     <img class="sakura-crown" :src="sakuraBranch" alt="" aria-hidden="true" />
     <div class="character-wrap">
       <img :src="mikasaChild" class="character" alt="童年三笠" />
@@ -102,7 +119,7 @@ function go(key: ViewKey) {
         <span class="footer-dot"></span>
         <span>LOCAL ENGINE</span>
       </div>
-      <button class="donate-entry" @click="donateOpen = true">
+      <button class="donate-entry" @click="donateOpen = true; state.mobileNavOpen = false">
         <span class="donate-icon"><Heart :size="14" /></span>
         <span class="donate-copy">
           <strong>打赏作者</strong>
@@ -128,6 +145,10 @@ function go(key: ViewKey) {
     radial-gradient(520px 280px at 50% 8%, rgba(91, 96, 215, 0.32), transparent 68%),
     radial-gradient(360px 260px at 12% 96%, rgba(97, 55, 170, 0.22), transparent 74%),
     linear-gradient(180deg, rgba(12, 19, 42, 0.58) 0%, rgba(6, 11, 28, 0.94) 45%, rgba(5, 9, 22, 0.99) 100%);
+}
+
+.sidebar-close {
+  display: none;
 }
 
 .character-wrap {

@@ -49,10 +49,27 @@ pub fn qr_data_url(kind: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::qr_data_url;
+    use super::{qr_data_url, KEY_B64};
 
     #[test]
     fn rejects_unknown_donation_kind() {
         assert!(qr_data_url("other").is_err());
+    }
+
+    #[test]
+    fn embedded_donation_payload_decrypts_when_key_is_compiled_in() {
+        if KEY_B64.is_none() {
+            assert!(qr_data_url("wechat")
+                .expect_err("public source build without key must explain why")
+                .contains("源码公开版"));
+            return;
+        }
+        for kind in ["wechat", "alipay"] {
+            let data_url = qr_data_url(kind).expect("embedded official donation QR must decrypt");
+            assert!(
+                data_url.starts_with("data:image/png;base64,"),
+                "decrypted {kind} donation asset must be a PNG data URL"
+            );
+        }
     }
 }

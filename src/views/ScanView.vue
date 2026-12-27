@@ -16,7 +16,15 @@ import {
   ShieldCheck,
   Zap,
 } from '@lucide/vue'
-import { state, startScan, cancelScan, pauseScan, resumeScan, refreshDashboard } from '../store'
+import {
+  state,
+  startScan,
+  cancelScan,
+  pauseScan,
+  resumeScan,
+  refreshDashboard,
+  regionSortPosition,
+} from '../store'
 import RegionFlag from '../components/RegionFlag.vue'
 
 const message = useMessage()
@@ -92,7 +100,13 @@ const progressDetail = computed(() => {
   if (cancelled.value) return `已取消 · 已测试 ${tested} / ${total}`
   return `${currentPhaseLabel.value} · 已测试 ${tested} / ${total}`
 })
-const allStats = computed(() => scan.value?.regionStats || [])
+const allStats = computed(() =>
+  [...(scan.value?.regionStats || [])].sort(
+    (left, right) =>
+      regionSortPosition(left.key) - regionSortPosition(right.key) ||
+      left.name.localeCompare(right.name, 'zh-CN'),
+  ),
+)
 
 function barWidth(row: { candidates: number; coloOk: number }): number {
   if (!row.candidates) return 0
@@ -213,7 +227,7 @@ async function refresh() {
 
     <section class="scan-main-grid">
       <div class="glass-card panel region-panel">
-        <div class="panel-head"><Gauge :size="16" /><span>首选地区 + 全球扫描统计</span><span class="panel-note">每个地区独立统计，全球其他地区与未知地区单独保留</span></div>
+        <div class="panel-head"><Gauge :size="16" /><span>全球地区扫描统计</span><span class="panel-note">按真实 CF-RAY 国家 / 地区独立统计，未知 colo 单独保留</span></div>
         <div class="region-stat-table">
           <div class="rs-row head">
             <span>地区</span><span>候选</span><span>TCP</span><span>HTTPS</span><span>colo</span><span>延迟通过</span><span>超限</span><span>下载成功</span><span>正式</span><span>平均延迟</span><span>平均速度</span>
@@ -251,7 +265,7 @@ async function refresh() {
 
     <section class="glass-card panel tips-panel">
       <div class="tip"><Zap :size="15" /><span><strong>真实测速：</strong>每个正式结果都完成 TCP、HTTPS、多轮真连接延迟和实际下载；真连接延迟参考 v2rayN RealPing 思路，以真实 HTTPS 请求完整响应计时，下载失败或速度不达标不会进入优选名单。</span></div>
-      <div class="tip"><CircleCheck :size="15" /><span><strong>地区判定：</strong>以本地 HTTPS 请求返回的 CF-RAY 中实际 colo 为准，FOFA country 只用于初筛。</span></div>
+      <div class="tip"><CircleCheck :size="15" /><span><strong>地区判定：</strong>以本机直连候选 IP 时，HTTPS 响应头 CF-RAY 尾部与 trace 响应体完全一致的真实 colo 为准（如 NRT = 日本东京）；多轮 RealPing 若出现 colo 漂移会自动排除。loc 仅表示本机当前网络出口，不用于判定候选地区。</span></div>
     </section>
   </div>
 </template>
@@ -321,7 +335,12 @@ async function refresh() {
 .rs-row { display: grid; grid-template-columns: minmax(96px, 1fr) repeat(8, minmax(42px, 0.62fr)) minmax(64px, 0.9fr) minmax(74px, 0.9fr); align-items: center; min-width: 600px; min-height: 34px; border-bottom: 1px solid rgba(111, 136, 200, 0.08); color: #92a2c4; font-size: 11.5px; }
 .rs-row.head { color: #5f6f90; font-size: 11px; border-bottom-color: rgba(111, 136, 200, 0.17); }
 .rs-row > span { padding: 0 3px; min-width: 0; white-space: nowrap; }
-.region-cell { color: #c5d4f3; font-weight: 600; }
+.region-cell { display: flex; align-items: center; gap: 7px; color: #c5d4f3; font-weight: 600; overflow: hidden; }
+.region-cell > :first-child { flex-shrink: 0; }
+.region-meta { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
+.region-meta em { overflow: hidden; color: #c5d4f3; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
+.region-bar { display: block; width: 100%; height: 3px; overflow: hidden; border-radius: 99px; background: rgba(105, 126, 176, 0.16); }
+.region-bar b { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #657fea, #9d85ff); }
 .green { color: #5ada96; }
 .empty-state { flex: 1; display: grid; place-items: center; padding: 24px 12px; color: #576684; font-size: 12px; text-align: center; }
 .terminal { flex: 1; height: clamp(380px, 48vh, 520px); min-height: 340px; max-height: 520px; overflow-y: auto; padding: 8px 10px; border-radius: 8px; background: rgba(2, 6, 15, 0.64); border: 1px solid rgba(91, 117, 180, 0.12); }

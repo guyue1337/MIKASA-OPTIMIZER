@@ -11,9 +11,11 @@ import com.mikasa.optimizer.core.generated.LogEventDto
 import com.mikasa.optimizer.core.generated.MikasaEngine
 import com.mikasa.optimizer.core.generated.ProgressEventDto
 import com.mikasa.optimizer.core.generated.ScanConfigDto
+import com.mikasa.optimizer.core.generated.ScanResultDto
 import com.mikasa.optimizer.core.generated.ScanSession
 import com.mikasa.optimizer.core.generated.coreInfo
 import com.mikasa.optimizer.core.generated.defaultScanConfig
+import com.mikasa.optimizer.core.generated.regionCatalog as nativeRegionCatalog
 import com.mikasa.optimizer.core.generated.regionForColoCode
 import com.mikasa.optimizer.core.generated.scoreNode
 import com.mikasa.optimizer.security.AndroidKeystoreCredentialStore
@@ -52,6 +54,11 @@ class MikasaFfiEngineBridge private constructor(
         detail = "原生核心已加载，扫描执行器已接线",
     )
 
+    override val regionCatalog: List<RegionOptionItem> =
+        RegionCatalogSupport.parse(nativeRegionCatalog())
+
+    override val preferredRegions: List<String> = info.regionOrder
+
     val scoreFormula: String = "speed*0.60 + latency*0.30 + loss*0.10"
 
     private val preferences =
@@ -70,6 +77,9 @@ class MikasaFfiEngineBridge private constructor(
     private var lastScanRunning: Boolean = false
 
     @Volatile
+    private var retestRunning: Boolean = false
+
+    @Volatile
     private var activeScanId: String? = null
 
     @Volatile
@@ -85,6 +95,32 @@ class MikasaFfiEngineBridge private constructor(
         scoreNode(speedMbS, latencyMs, lossPct, defaults.speedLimitMbS)
 
     fun regionForColo(colo: String): String? = regionForColoCode(colo)
+
+    private fun ScanResultDto.toUiResult(
+        rounds: List<TestRoundItem> = emptyList(),
+    ): ScanResultItem = ScanResultItem(
+        ip = ip,
+        port = port.toInt(),
+        region = region,
+        regionName = regionName,
+        city = city.ifBlank { regionName.takeIf { name -> name != region } },
+        colo = colo.ifBlank { null },
+        latencyMs = latencyMs.toInt(),
+        downloadMbS = speedMbS,
+        downloadMbps = speedMbps,
+        lossPercent = lossPct,
+        score = score,
+        stabilityPercent = stability,
+        status = status,
+        testedAt = testedAt.ifBlank { null },
+        downloadStability = downloadStability,
+        retestedAt = retestedAt.ifBlank { null },
+        previousSpeedMbS = previousSpeedMbS,
+        speedDeltaPct = speedDeltaPct,
+        retestStatus = retestStatus.ifBlank { null },
+        retestCount = retestCount.toInt(),
+        rounds = rounds,
+    )
 
     override suspend fun bootstrap(): BridgeResult<BootstrapInfo> =
         BridgeResult.Success(
@@ -211,7 +247,7 @@ class MikasaFfiEngineBridge private constructor(
     override suspend fun startScan(request: ScanRequest): BridgeResult<Unit> =
         withContext(Dispatchers.IO) {
             val claimed = synchronized(scanLock) {
-                if (lastScanRunning) {
+                if (lastScanRunning || retestRunning) {
                     false
                 } else {
                     lastScanRunning = true
@@ -221,7 +257,7 @@ class MikasaFfiEngineBridge private constructor(
             if (!claimed) {
                 return@withContext BridgeResult.Failure(
                     code = "SCAN_BUSY",
-                    message = "已有扫描任务正在运行",
+                    message = "已有扫描或复测任务正在运行，请等待结束后再试",
                 )
             }
             val generation = scanGeneration.incrementAndGet()
@@ -552,38 +588,90 @@ class MikasaFfiEngineBridge private constructor(
     override suspend fun getResults(filter: ResultFilter): BridgeResult<List<ScanResultItem>> =
         withContext(Dispatchers.IO) {
             guarded {
+                val preferred = preferredRegions
+                    .map { key -> key.trim().lowercase(Locale.US) }
+                    .toSet()
+                val selectedRegion = filter.region?.trim()?.lowercase(Locale.US).orEmpty()
+                val metricComparator: Comparator<ScanResultItem> =
+                    when (filter.sortBy.lowercase(Locale.US)) {
+                        "latency" -> compareBy { it.latencyMs ?: Int.MAX_VALUE }
+                        "speed" -> compareByDescending<ScanResultItem> { it.downloadMbS ?: -1.0 }
+                            .thenByDescending { it.score ?: 0.0 }
+                        "loss" -> compareBy { it.lossPercent ?: Double.MAX_VALUE }
+                        else -> compareByDescending { it.score ?: 0.0 }
+                    }
                 val rows = engine.results()
                     .asSequence()
-                    .filter { filter.region.isNullOrBlank() || it.region == filter.region }
-                    .map { row ->
-                        ScanResultItem(
-                            ip = row.ip,
-                            port = row.port.toInt(),
-                            region = row.region,
-                            city = row.city.ifBlank {
-                                row.regionName.takeIf { name -> name != row.region }
-                            },
-                            colo = row.colo.ifBlank { null },
-                            latencyMs = row.latencyMs.toInt(),
-                            downloadMbS = row.speedMbS,
-                            downloadMbps = row.speedMbps,
-                            lossPercent = row.lossPct,
-                            score = row.score,
-                            stabilityPercent = row.stability,
-                            status = row.status,
-                        )
+                    .filter { row ->
+                        val key = row.region.trim().lowercase(Locale.US)
+                        when (selectedRegion) {
+                            "", "all" -> true
+                            "global" -> key != "unknown" && key !in preferred
+                            "unknown" -> key == "unknown" || key.isBlank()
+                            else -> key == selectedRegion
+                        }
                     }
+                    .map { row -> row.toUiResult() }
                     .sortedWith(
-                        when (filter.sortBy.lowercase(Locale.US)) {
-                            "latency" -> compareBy { it.latencyMs ?: Int.MAX_VALUE }
-                            "speed" -> compareByDescending { it.downloadMbS ?: 0.0 }
-                            else -> compareByDescending { it.score ?: 0.0 }
-                        },
+                        compareBy<ScanResultItem> {
+                            if (it.status.equals("passed", ignoreCase = true)) 0 else 1
+                        }.then(metricComparator),
                     )
                     .toList()
                 rows
             }
         }
+
+    override suspend fun retestResult(
+        ip: String,
+        port: Int,
+    ): BridgeResult<RetestOutcomeResult> = withContext(Dispatchers.IO) {
+        if (port !in 1..65535) {
+            return@withContext BridgeResult.Failure(
+                code = "PORT_INVALID",
+                message = "端口必须在 1–65535 之间",
+            )
+        }
+        val claimed = synchronized(scanLock) {
+            if (lastScanRunning || retestRunning || progressFlow.value.isRunning) {
+                false
+            } else {
+                retestRunning = true
+                true
+            }
+        }
+        if (!claimed) {
+            return@withContext BridgeResult.Failure(
+                code = "SCAN_RUNNING",
+                message = "扫描或复测任务正在运行，请等待结束后再执行复测，避免带宽竞争影响测速结果",
+            )
+        }
+        try {
+            guarded {
+                val outcome = engine.retestResult(ip, port.toUShort())
+                val rounds = outcome.rounds.map { round ->
+                    TestRoundItem(
+                        phase = round.phase,
+                        round = round.round.toInt(),
+                        latencyMs = round.latencyMs,
+                        speedMbS = round.speedMbS,
+                        ok = round.ok,
+                        message = round.message,
+                    )
+                }
+                RetestOutcomeResult(
+                    ok = outcome.ok,
+                    message = outcome.message,
+                    result = outcome.result?.toUiResult(rounds),
+                    rounds = rounds,
+                )
+            }
+        } finally {
+            synchronized(scanLock) {
+                retestRunning = false
+            }
+        }
+    }
 
     override suspend fun loadSettings(): BridgeResult<AppSettings> = withContext(Dispatchers.IO) {
         val fofaKey = runCatching { credentials.get("fofa_key") }.getOrNull().orEmpty()
@@ -886,8 +974,14 @@ class MikasaFfiEngineBridge private constructor(
     private fun ExportOptions.toCore(): ExportOptionsDto {
         val regionKey = when (scope) {
             ExportScope.ALL_REGIONS -> "all"
-            ExportScope.GLOBAL_AND_UNKNOWN -> "all"
-            ExportScope.SELECTED_REGIONS -> regions.singleOrNull() ?: "all"
+            ExportScope.GLOBAL_REGIONS -> "global"
+            ExportScope.UNKNOWN_REGIONS -> "unknown"
+            ExportScope.SELECTED_REGIONS -> regions
+                .firstOrNull()
+                ?.trim()
+                ?.lowercase(Locale.US)
+                ?.takeIf { it.isNotEmpty() }
+                ?: "all"
         }
         return ExportOptionsDto(
             format = format.name.lowercase(Locale.US),
@@ -919,19 +1013,6 @@ class MikasaFfiEngineBridge private constructor(
             files = mapped,
             previewText = mapped.firstOrNull()?.text?.take(PREVIEW_LIMIT).orEmpty(),
         )
-    }
-
-    private fun regionLabel(key: String): String = when (key) {
-        "hk" -> "香港"
-        "tw" -> "台湾"
-        "jp" -> "日本"
-        "sg" -> "新加坡"
-        "kr" -> "韩国"
-        "fr" -> "法国"
-        "us" -> "美国"
-        "global" -> "全球其他"
-        "unknown" -> "未知地区"
-        else -> key
     }
 
     private fun sourceLabel(id: String): String = when (id) {
