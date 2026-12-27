@@ -184,6 +184,32 @@ class AndroidUpdateHttpTest {
         }
     }
 
+    @Test
+    fun releasePagePolicyRequiresOfficialGitHubReleasesPath() {
+        val valid = listOf(
+            "https://github.com/guyue1337/MIKASA-OPTIMIZER/releases/latest",
+            "https://github.com/guyue1337/MIKASA-OPTIMIZER/releases/tag/v1.2.0",
+            "https://github.com:443/guyue1337/MIKASA-OPTIMIZER/releases",
+        )
+        for (rawUrl in valid) {
+            assertTrue("应允许官方发布页地址：$rawUrl", isOfficialReleasePageUrl(rawUrl))
+        }
+
+        val invalid = listOf(
+            "http://github.com/guyue1337/MIKASA-OPTIMIZER/releases/latest",
+            "https://github.com/guyue1337/MIKASA-OPTIMIZER.evil/releases/latest",
+            "https://github.com.evil.example/guyue1337/MIKASA-OPTIMIZER/releases/latest",
+            "https://github.com/other/MIKASA-OPTIMIZER/releases/latest",
+            "https://github.com/guyue1337/OTHER/releases/latest",
+            "https://github.com/guyue1337/MIKASA-OPTIMIZER/issues",
+            "https://github.com:8443/guyue1337/MIKASA-OPTIMIZER/releases/latest",
+            "https://github.com@evil.example/guyue1337/MIKASA-OPTIMIZER/releases/latest",
+        )
+        for (rawUrl in invalid) {
+            assertFalse("应拒绝非官方发布页地址：$rawUrl", isOfficialReleasePageUrl(rawUrl))
+        }
+    }
+
     private fun localUrlParser(
         allowedHosts: Set<String> = setOf("127.0.0.1"),
     ): (String) -> URL = { rawUrl ->

@@ -1022,7 +1022,7 @@ pub fn rerank_scan_after_retest(
     let per_region_quota = per_region_top.max(1);
     let mut by_region: HashMap<String, Vec<usize>> = HashMap::new();
     for index in 0..rows.len() {
-        if rows[index].status == "passed" {
+        if matches!(rows[index].status.as_str(), "passed" | "quota_full") {
             by_region
                 .entry(rows[index].region.clone())
                 .or_default()
@@ -1067,8 +1067,9 @@ pub fn rerank_scan_after_retest(
         for (rank, index) in indices.iter().enumerate() {
             if rank < quota {
                 rows[*index].rank = rank + 1;
+                rows[*index].status = "passed".to_string();
                 conn.execute(
-                    "UPDATE results SET rank=?1 WHERE id=?2",
+                    "UPDATE results SET rank=?1,status='passed' WHERE id=?2",
                     params![rows[*index].rank as i64, rows[*index].id],
                 )
                 .map_err(|e| e.to_string())?;
@@ -1973,6 +1974,41 @@ mod tests {
 
         let scan = get_scan(&conn, scan_id).unwrap().unwrap();
         assert_eq!(scan.final_count, 3);
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn retest_demotion_refills_preferred_region_quota_from_reference() {
+        let (conn, path) = temp_db();
+        let scan_id = "scan-retest-refill";
+        create_scan(&conn, scan_id, &request(&["jp"], 2, 8)).unwrap();
+        let demoted = scan_result(scan_id, "198.51.100.31", "jp", "speed_below", 50.0, 22.0);
+        let remaining = scan_result(scan_id, "198.51.100.32", "jp", "passed", 52.0, 18.0);
+        let mut reference = scan_result(scan_id, "198.51.100.33", "jp", "quota_full", 60.0, 12.0);
+        reference.rank = 0;
+        insert_result(&conn, &demoted).unwrap();
+        insert_result(&conn, &remaining).unwrap();
+        insert_result(&conn, &reference).unwrap();
+
+        let rows = rerank_scan_after_retest(&conn, scan_id, 2, 1.0).unwrap();
+        let passed_jp: Vec<&ScanResult> = rows
+            .iter()
+            .filter(|row| row.region == "jp" && row.status == "passed")
+            .collect();
+        assert_eq!(passed_jp.len(), 2);
+        assert!(passed_jp.iter().any(|row| row.ip == "198.51.100.33"));
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.ip == "198.51.100.33")
+                .map(|row| row.rank),
+            Some(2)
+        );
+        assert!(!rows
+            .iter()
+            .any(|row| row.region == "jp" && row.status == "quota_full"));
+        let scan = get_scan(&conn, scan_id).unwrap().unwrap();
+        assert_eq!(scan.final_count, 2);
         drop(conn);
         let _ = std::fs::remove_file(path);
     }

@@ -180,6 +180,17 @@ internal fun isSameReleaseAssetDirectory(firstUrl: String, secondUrl: String): B
     return firstDirectory.isNotEmpty() && firstDirectory == secondDirectory
 }
 
+internal fun isOfficialReleasePageUrl(rawUrl: String): Boolean {
+    val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    if (!uri.host.equals("github.com", ignoreCase = true)) return false
+    if (uri.userInfo != null) return false
+    if (uri.port != -1 && uri.port != 443) return false
+    val path = uri.rawPath ?: return false
+    return path == "/guyue1337/MIKASA-OPTIMIZER/releases" ||
+        path.startsWith("/guyue1337/MIKASA-OPTIMIZER/releases/")
+}
+
 internal fun releaseAssetFileName(rawUrl: String): String {
     val path = runCatching { URI(rawUrl).rawPath }.getOrNull() ?: rawUrl.substringBefore('?')
     return path.substringAfterLast('/')
@@ -577,9 +588,7 @@ class AndroidUpdateManager(context: Context) {
     }
 
     fun openReleasePage(url: String?): Result<Unit> = runCatching {
-        val safeUrl = url?.takeIf {
-            it.startsWith("https://github.com/guyue1337/MIKASA-OPTIMIZER/")
-        } ?: ANDROID_UPDATE_RELEASE_FALLBACK
+        val safeUrl = url?.takeIf(::isOfficialReleasePageUrl) ?: ANDROID_UPDATE_RELEASE_FALLBACK
         appContext.startActivity(
             Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
