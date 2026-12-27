@@ -424,14 +424,20 @@ fun SettingsScreen(
             )
             WinTextField(
                 value = fofaKey,
-                onValueChange = { fofaKey = it },
+                onValueChange = {
+                    fofaKey = it
+                    settings = settings.copy(fofaKey = it)
+                },
                 label = "FOFA API Key",
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
             )
             WinTextField(
                 value = censysKey,
-                onValueChange = { censysKey = it },
+                onValueChange = {
+                    censysKey = it
+                    settings = settings.copy(censysToken = it)
+                },
                 label = "Censys Token",
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),

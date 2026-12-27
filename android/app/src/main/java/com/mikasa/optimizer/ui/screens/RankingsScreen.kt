@@ -38,6 +38,7 @@ import com.mikasa.optimizer.core.BridgeResult
 import com.mikasa.optimizer.core.MikasaEngineBridge
 import com.mikasa.optimizer.core.RegionCatalogSupport
 import com.mikasa.optimizer.core.ResultFilter
+import com.mikasa.optimizer.core.ScanPhase
 import com.mikasa.optimizer.core.ScanProgress
 import com.mikasa.optimizer.core.ScanResultItem
 import com.mikasa.optimizer.ui.components.EmptyState
@@ -96,6 +97,7 @@ fun RankingsScreen(
     val progress: ScanProgress by bridge.observeScanProgress()
         .collectAsState(initial = ScanProgress())
     val scanRunning = progress.isRunning
+    val settledPhase = if (progress.isRunning) ScanPhase.IDLE else progress.phase
 
     suspend fun reload() {
         when (
@@ -151,7 +153,7 @@ fun RankingsScreen(
         }
     }
 
-    LaunchedEffect(bridge, sortBy, progress.phase, progress.passed, reloadVersion) {
+    LaunchedEffect(bridge, sortBy, settledPhase, reloadVersion) {
         reload()
     }
 

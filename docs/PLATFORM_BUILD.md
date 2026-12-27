@@ -155,15 +155,15 @@ cargo ndk 重建 .so
 
 ## iOS（IPA）
 
-iOS 构建必须在 macOS + Xcode 环境执行；当前 Windows 构建机不能在本地生成 IPA。仓库提供手动触发的 GitHub Actions 工作流 `.github/workflows/ios-build.yml`（`macos-15` runner）：
+iOS 构建必须在 macOS + Xcode 环境执行；当前 Windows 构建机不能在本地生成 IPA。仓库提供手动触发的 GitHub Actions 工作流 `.github/workflows/ios-build.yml`（`macos-15` arm64 runner）：
 
 1. 安装 Node 24.22.1、Rust `1.100.0` 与 iOS Rust targets。
 2. 执行 `npm ci`、`npm run build`。
 3. 执行 `npm run tauri -- ios init --ci --skip-targets-install` 生成 Xcode 工程。
 4. 将 `src-tauri/icons/ios/*.png` 复制到生成的 AppIcon 资源目录。
-5. 执行 `npm run tauri -- ios build --ci --no-sign` 生成未签名 IPA；如果配置了完整 Apple 签名 Secrets，则改用 `--export-method` 生成签名 IPA。
+5. 执行 `npm run tauri -- ios build --ci --no-sign` 生成未签名 IPA；配置完整 Apple 签名 Secrets 时改用 `--export-method`，由 Tauri 2.12 原生的 `IOS_CERTIFICATE` / `IOS_CERTIFICATE_PASSWORD` / `IOS_MOBILE_PROVISION` 环境变量完成证书、描述文件与手动签名配置。本版本未配置 Apple 签名身份，因此发布的是 unsigned IPA；签名分支需自备凭据，尚未在本次发布中实测。
 
-签名 Secrets（全部配置后才启用签名构建）：
+签名 Secrets（全部配置后才启用签名构建；unsigned 构建不需要）：
 
 | Secret | 含义 |
 |---|---|
@@ -182,7 +182,7 @@ artifacts/ios/MIKASA_OPTIMIZER_<version>_ios.ipa
 
 `src-tauri/Info.ios.plist` 开启 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`，使应用导出的 TXT/CSV 与数据库备份出现在系统「文件」App 的「三笠优选」目录。iOS 端不使用目录选择器，默认写入该目录。
 
-当前环境尚未在真实 macOS 主机或 GitHub macOS runner 上完成 IPA 编译、签名与真机安装验收；发布前需手动触发 `iOS IPA Build` 并检查 artifact。未签名 IPA 只能通过自签/签名服务安装，不能直接侧载到普通设备。
+当前 Windows 构建机没有 Xcode，无法本地生成 IPA；`iOS IPA Build` 通过 GitHub Actions `macos-15` arm64 runner 编译并产出未签名 IPA。尚未进行真机安装验收；未签名 IPA 只能通过自签/签名服务安装，不能直接侧载到普通设备。
 
 ## macOS
 

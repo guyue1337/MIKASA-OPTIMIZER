@@ -42,7 +42,7 @@ MIKASA OPTIMIZER（三笠优选）用于从多个公开来源收集 Cloudflare �
 
 - Windows：主发布平台，功能完整；安装包当前未配置代码签名，SmartScreen 可能提示未知发布者。
 - Android：Kotlin + Compose 原生界面，通过 UniFFI 调用 Rust 核心；本机可构建、签名和验证 Release APK，无连接设备时不做真机安装。
-- iOS：复用 Vue + Tauri 2 界面与移动端抽屉/安全区适配；`.github/workflows/ios-build.yml` 在 macOS runner 构建 IPA，本机无 Xcode 无法本地编译；未配置 Apple Secrets 时为 unsigned IPA（不能直接装入普通设备）。
+- iOS：复用 Vue + Tauri 2 界面与移动端抽屉/安全区适配；`.github/workflows/ios-build.yml` 在 `macos-15`（arm64）runner 构建 unsigned IPA，本机无 Xcode 无法本地编译；未签名 IPA 不能直接装入普通设备，需自行签名或配置完整 Apple 签名 Secrets 使用工作流的 Tauri 原生签名分支。
 - macOS：存在跨平台代码与 CI，但未在真实 macOS 环境验收，也未发布；不要宣称已支持。
 
 ## 3. 技术架构
@@ -266,7 +266,7 @@ Start-Process artifacts\local-release\MIKASA_OPTIMIZER_1.2.0_x64_setup.exe `
 
 6. 检查 `git status` / `git diff --check`，确认无 `private/`、`artifacts/`、keystore、Token、数据库被跟踪。
 7. 提交并推送 `main`，创建并推送 `v1.2.0` tag。
-8. 创建 GitHub Release（最新、非草稿、非预发布），上传 `setup.exe`、`portable.zip`、`android.apk`、`ios-unsigned.ipa`（或已签名 IPA，若构建成功）与 `SHA256SUMS.txt`。
+8. 创建 GitHub Release（最新、非草稿、非预发布），上传 `setup.exe`、`portable.zip`、`android.apk`、`ios-unsigned.ipa`（本版本发布未签名 IPA）与 `SHA256SUMS.txt`。
 
 ## 8. 重装/换机备份与恢复
 
@@ -292,7 +292,7 @@ Start-Process artifacts\local-release\MIKASA_OPTIMIZER_1.2.0_x64_setup.exe `
 - 地区：`crates/mikasa-core/data/cloudflare-colos.tsv` 收录 357 个 colo、136 个国家和地区；`region_options` 优先地区 colo 完整派生（含 HND、CTS、BOD、LYS 等）；`candidate_region_for_scheduling` 对 unknown/global 用上一真实 colo 恢复国家并公平轮转。
 - 严格 colo 校验：`CF-RAY` 尾部 colo 必须与 trace 响应体 `colo=` 完全一致；多轮 RealPing 中出现 colo 漂移时排除该节点；稳定性阶段与手动复测逐轮要求预期 colo，漂移轮次计失败；`loc=` 不用于归类。
 - 降速复测：`crates/mikasa-core/src/retest.rs` 实现两次完整下载取均值、一致率 ≥ 60%、降速 ≥ 30% / 提速 ≥ 20% 判定、24 小时过期提示、复测后重新应用每地区配额；桌面与 Android 排名页均支持单条/批量复测并展示降速、一致率、复测次数。
-- iOS：新增 `.github/workflows/ios-build.yml`、`src-tauri/Info.ios.plist`、`src-tauri/tauri.ios.conf.json` 与 18 个 iOS 图标；Tauri iOS 适配导出/备份到「文件」App；构建产物为未签名或签名 IPA。
+- iOS：新增 `.github/workflows/ios-build.yml`、`src-tauri/Info.ios.plist`、`src-tauri/tauri.ios.conf.json` 与 18 个 iOS 图标；Tauri iOS 适配导出/备份到「文件」App；当前 macOS runner 已验证产出未签名 IPA，签名分发需自备 Apple 身份重签。
 - 自动更新与打赏：Windows / Android / iOS 均检查 GitHub Releases；Android 应用内下载 APK 并校验 `SHA256SUMS.txt`；正式构建通过 `.env.donation.local` 或 `MIKASA_DONATE_KEY` 注入加密收款码，公开源码无密钥时显示占位。
 - 延续 v1.1.3 修复：取消可中断在途请求、四阶段进度与对齐日志、共享设置校验、Android 设置加载保护、暂停/失败/取消终态保护、`opener:default` 移除、签名与校验脚本加固。
 

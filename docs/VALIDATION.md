@@ -1,39 +1,44 @@
 # 三笠优选验证与本地验收记录
 
-## 当前版本：v1.1.3（2026-12-18）
+## 当前版本：v1.2.0（2026-12-27）
 
-当前版本固定使用深色主题，Windows 与 Android 同步更新，新增/完善自动更新并优化扫描任务页与测速流程。
+当前版本固定使用深色主题，Windows、Android 与 iOS/iPadOS 三端统一版本；本轮重点更新万级候选优选性能、Cloudflare 全球 colo/国家识别、双下载与稳定性的降速复测、自动更新、打赏收款码与移动端体验。
 
 发布前验证范围：
 
 - `npm run build`
 - `mikasa-core`、`mikasa-ffi`、`src-tauri` 三组 Rust 单元测试
 - Android `testDebugUnitTest`、Debug/Release APK 构建、`.so` 重建、`zipalign` 与 `apksigner` 验证
-- Windows NSIS 打包、Setup / Portable ZIP / Android APK 三个资产与 `SHA256SUMS.txt`
-- `scripts/verify-all.ps1`（版本、前端、三组测试、Tauri 命令契约、禁止提交路径、Android Debug）
-- 最终 v1.1.3 构建的 1440×900 九页截图与 1280×800 窗口检查
+- Windows NSIS 打包、Setup / Portable ZIP / Android APK / iOS unsigned IPA 四个资产与 `SHA256SUMS.txt`
+- `scripts/verify-all.ps1 -StrictVersions`（版本、前端、三组测试、Tauri 命令契约、禁止提交路径、Android Debug）
+- 最终 v1.2.0 构建的 1440×900 九页截图与 1280×800 窗口检查
+- iOS/iPadOS：GitHub Actions `ios-build.yml` 在 `macos-15`（arm64）runner 构建未签名 IPA，并校验包内 Info.plist 的 bundle id、版本、arm64 与最低系统版本
 
-### 发布前实际验证结果（2026-12-18）
+### 发布前实际验证结果（2026-12-27）
 
 | 项目 | 结果 |
 |---|---|
-| 版本一致性 | Windows、Rust、npm 均为 `1.1.3`；Android `versionCode = 5`、`versionName = 1.1.3` |
+| 版本一致性 | Windows、Rust、npm 均为 `1.2.0`；Android `versionCode = 6`、`versionName = 1.2.0` |
 | 前端构建 | `npm run build` 通过，5437 modules；仅保留既有大 chunk 提示 |
-| Rust 测试 | `src-tauri` 48 + `mikasa-core` 41 + `mikasa-ffi` 4，共 93 passed / 0 failed |
-| Tauri 契约与路径安全 | 62 commands / 5 events；318 个跟踪路径，无 forbidden/private/generated 项 |
-| Android JVM 测试 | 31 passed / 0 failed / 0 skipped |
-| Android 构建与签名 | Debug 与 Release 构建通过；arm64-v8a / x86_64 `.so` 与仓库源文件 SHA-256 一致；`zipalign -c 4` 通过；APK Signature Scheme v2 / v3 验证通过 |
+| Rust 测试 | `src-tauri` 58 + `mikasa-core` 62 passed / 1 ignored + `mikasa-ffi` 8，共 128 passed / 0 failed / 1 ignored |
+| Tauri 契约与路径安全 | 62 commands / 5 events；332 个跟踪路径，无 forbidden/private/generated 项 |
+| 全量验证 | `scripts/verify-all.ps1 -StrictVersions` 通过（日志 `artifacts/verify-all-20261227-193706/verify.log`），覆盖版本、前端、三组 Rust 测试、Tauri 契约、路径安全和 Android Debug 构建 |
+| Android JVM 测试 | 34 passed / 0 failed / 0 skipped |
+| Android 构建与签名 | Debug 与 Release 构建通过；arm64-v8a / x86_64 `.so` 与仓库源文件 SHA-256 一致；官方 `wechat.bin` / `alipay.bin` 与仓库源文件一致；`zipalign -c 4` 通过；APK Signature Scheme v2 / v3 验证通过 |
 | 签名证书 SHA-256 | `2a609b1d5a275f274fab72419b1f29bc33c44c77eed0fb833dfabcedc0eb7a15` |
-| Windows 安装验收 | 最终 NSIS 安装包静默安装成功，安装文件版本与产品版本均为 `1.1.3` |
-| UI 实测 | 最终安装版 1440×900 采集九页截图；1280×800 复核总览与扫描任务页，无遮挡和整页横向溢出 |
+| Windows 安装验收 | 最终 NSIS 安装包静默安装成功，安装目录 `D:\Tools\三笠优选`，文件版本与产品版本均为 `1.2.0`；正式安装版微信收款码已更新为作者提供的新图，支付宝收款码同样正常加载 |
+| UI 实测 | 最终安装版 1440×900 采集九页截图；1280×800 复核关于页与整体布局，无遮挡和整页横向溢出 |
+| 打赏弹窗 | 正式 Windows 安装版实测微信 / 支付宝标签切换与收款码展示正常；源码公开构建缺少密钥时显示占位说明 |
+| iOS IPA | GitHub Actions `iOS IPA Build` run `52102154241` 在 `macos-15` arm64 runner 构建成功；产出 `MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa`（7486324 bytes，SHA-256 `6d218af0e32bb68a17dd7050281dbc2723ae2929e13525c0d01b5374214c4954`）；Info.plist 为 `com.mikasa.optimizer` / `1.2.0` / arm64 / iOS 15.0，包含文件共享与 Documents 就地访问配置；未配置 Apple 签名身份，未做真机安装 |
 
-最终发布资产：
+最终发布资产（Windows / Android / iOS）：
 
 | 资产 | 大小（bytes） | SHA-256 |
 |---|---:|---|
-| `MIKASA_OPTIMIZER_1.1.3_x64_setup.exe` | 5505842 | `2e328b5a8d57cfd9fa9b0c3fb750baab87b55c5e6672a62db297a256efffcaf3` |
-| `MIKASA_OPTIMIZER_1.1.3_x64_portable.zip` | 6298852 | `f4213571792870aa63fc78aad962489902973c9fa253a42cbb6bd16805370fd1` |
-| `MIKASA_OPTIMIZER_1.1.3_android.apk` | 27977566 | `a290791b6556e8ab2ccd4c5a7a835cafbf600cf09931480b99f7fb8eba019f3a` |
+| `MIKASA_OPTIMIZER_1.2.0_x64_setup.exe` | 5837682 | `5dd598d7679f01b8b386be7f85a45d161f07ef1fe4e38dd70dd5fe20d8b63b2a` |
+| `MIKASA_OPTIMIZER_1.2.0_x64_portable.zip` | 6662528 | `b04b218c927152d9e96d703c42ca93011666274eae78c45b4d6f0218273c6d67` |
+| `MIKASA_OPTIMIZER_1.2.0_android.apk` | 29218654 | `d87d678d642e92d605830cea6ccbe959c7bfe095318213817a9ba86b3b5a78f2` |
+| `MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa` | 7486324 | `6d218af0e32bb68a17dd7050281dbc2723ae2929e13525c0d01b5374214c4954` |
 
 下文为 v1.0.0–v1.0.4 的历史验收记录，仅作历史参考，不代表当前实现。
 

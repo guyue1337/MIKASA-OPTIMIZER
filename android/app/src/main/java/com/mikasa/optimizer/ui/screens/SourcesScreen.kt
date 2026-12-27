@@ -194,6 +194,7 @@ fun SourcesScreen(
             SourceCard(
                 spec = spec,
                 status = statuses[spec.id],
+                refreshEnabled = refreshing == null,
                 onRefresh = {
                     scope.launch {
                         refreshing = spec.id
@@ -223,6 +224,7 @@ fun SourcesScreen(
 private fun SourceCard(
     spec: SourceSpec,
     status: SourceStatus?,
+    refreshEnabled: Boolean,
     onRefresh: () -> Unit,
 ) {
     val palette = Mikasa.palette
@@ -333,7 +335,7 @@ private fun SourceCard(
                 WinGhostButton(
                     text = "更新",
                     icon = Icons.Outlined.Refresh,
-                    enabled = enabled,
+                    enabled = enabled && refreshEnabled,
                     onClick = onRefresh,
                 )
             }

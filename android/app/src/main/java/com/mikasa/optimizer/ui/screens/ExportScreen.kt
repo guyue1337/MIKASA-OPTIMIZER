@@ -51,6 +51,7 @@ import com.mikasa.optimizer.core.MikasaEngineBridge
 import com.mikasa.optimizer.core.RegionCatalogSupport
 import com.mikasa.optimizer.core.RegionOptionItem
 import com.mikasa.optimizer.core.ResultFilter
+import com.mikasa.optimizer.core.ScanPhase
 import com.mikasa.optimizer.core.ScanProgress
 import com.mikasa.optimizer.core.ScanResultItem
 import com.mikasa.optimizer.core.displayMessage
@@ -88,6 +89,7 @@ fun ExportScreen(
     val scope = rememberCoroutineScope()
     val progress: ScanProgress by bridge.observeScanProgress()
         .collectAsState(initial = ScanProgress())
+    val settledPhase = if (progress.isRunning) ScanPhase.IDLE else progress.phase
     var format by rememberSaveable { mutableStateOf(ExportFormat.TXT) }
     var exportScope by rememberSaveable { mutableStateOf(ExportScope.SELECTED_REGIONS) }
     var selectedRegion by rememberSaveable { mutableStateOf("all") }
@@ -144,7 +146,7 @@ fun ExportScreen(
             .toList()
     }
 
-    LaunchedEffect(bridge, progress.phase, progress.passed) {
+    LaunchedEffect(bridge, settledPhase) {
         when (val result = bridge.getResults(ResultFilter())) {
             is BridgeResult.Success -> storedResults = result.value
             else -> storedResults = emptyList()

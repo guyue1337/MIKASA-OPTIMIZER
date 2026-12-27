@@ -215,7 +215,7 @@ fun ScanScreen(
                 ) {
                     StatusPill("CORE NOTICE", palette.amber)
                     Text(
-                        text = "原生核心已加载，扫描执行器仍待接线",
+                        text = "原生核心未就绪，无法开始扫描",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.amber,
                         maxLines = 2,

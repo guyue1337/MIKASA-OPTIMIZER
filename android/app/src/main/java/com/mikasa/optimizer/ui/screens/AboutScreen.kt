@@ -139,12 +139,12 @@ fun AboutScreen(bridge: MikasaEngineBridge) {
         MikasaCard {
             SectionTitle("实现状态", "不伪造未完成能力")
             StatusRow("Compose 九页导航", true)
-            StatusRow("Android 领域桥接接口", true)
-            StatusRow("Android Keystore 凭据存储", true)
-            StatusRow("前台扫描 Service 骨架", true)
             StatusRow("UniFFI Rust 核心绑定", core.loaded)
-            StatusRow("完整扫描执行器", core.scanExecutorWired)
-            InlineInfo("原生核心已加载并不等于扫描闭环已完成；未接线能力会明确显示待接线或不可用。")
+            StatusRow("完整扫描与复测执行器", core.scanExecutorWired)
+            StatusRow("Android Keystore 凭据存储", true)
+            StatusRow("前台扫描 Service", true)
+            StatusRow("自动更新与 APK 校验", true)
+            InlineInfo("原生核心加载失败时，扫描与复测会明确显示不可用，不会回退到模拟数据。")
         }
 
         MikasaCard {

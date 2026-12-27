@@ -85,6 +85,8 @@ import com.mikasa.optimizer.ui.components.WinSwitch
 import com.mikasa.optimizer.ui.components.WinTextField
 import com.mikasa.optimizer.ui.navigation.AppDestination
 import com.mikasa.optimizer.ui.theme.Mikasa
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -193,8 +195,26 @@ fun OverviewScreen(
     }
 
     LaunchedEffect(bridge) {
-        bridge.observeScanLogs().collect { entry ->
-            logs = (logs + entry).takeLast(200)
+        val pending = ArrayDeque<ScanLogEntry>()
+        val flushJob = launch {
+            while (isActive) {
+                delay(120)
+                if (pending.isNotEmpty()) {
+                    val batch = pending.toList()
+                    pending.clear()
+                    logs = (logs + batch).takeLast(200)
+                }
+            }
+        }
+        try {
+            bridge.observeScanLogs().collect { entry ->
+                pending.addLast(entry)
+            }
+        } finally {
+            flushJob.cancel()
+            if (pending.isNotEmpty()) {
+                logs = (logs + pending.toList()).takeLast(200)
+            }
         }
     }
 
@@ -246,8 +266,12 @@ fun OverviewScreen(
         }
     }
 
-    val totals = summarizeOverviewResults(snapshotResults, latestHistory)
-    val regionSummaries = aggregateOverviewRegions(snapshotResults, bridge.regionCatalog)
+    val totals = remember(snapshotResults, latestHistory) {
+        summarizeOverviewResults(snapshotResults, latestHistory)
+    }
+    val regionSummaries = remember(snapshotResults, bridge.regionCatalog) {
+        aggregateOverviewRegions(snapshotResults, bridge.regionCatalog)
+    }
     val percent = when {
         progress.phase == ScanPhase.COMPLETED -> 100
         progress.total > 0 -> (progress.completed * 100 / progress.total).coerceIn(0, 100)

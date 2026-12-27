@@ -19,6 +19,7 @@ import com.mikasa.optimizer.core.generated.regionCatalog as nativeRegionCatalog
 import com.mikasa.optimizer.core.generated.regionForColoCode
 import com.mikasa.optimizer.core.generated.scoreNode
 import com.mikasa.optimizer.security.AndroidKeystoreCredentialStore
+import com.mikasa.optimizer.security.CredentialKeys
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
@@ -674,8 +675,8 @@ class MikasaFfiEngineBridge private constructor(
     }
 
     override suspend fun loadSettings(): BridgeResult<AppSettings> = withContext(Dispatchers.IO) {
-        val fofaKey = runCatching { credentials.get("fofa_key") }.getOrNull().orEmpty()
-        val censysToken = runCatching { credentials.get("censys_token") }.getOrNull().orEmpty()
+        val fofaKey = runCatching { credentials.get(CredentialKeys.FOFA_API_KEY) }.getOrNull().orEmpty()
+        val censysToken = runCatching { credentials.get(CredentialKeys.CENSYS_API_KEY) }.getOrNull().orEmpty()
         guarded {
             val json = JSONObject(engine.getSettingsJson())
             val androidPrefs = androidSettingsPrefs()
@@ -743,14 +744,14 @@ class MikasaFfiEngineBridge private constructor(
                 json.put("fofaEmail", settings.fofaEmail)
                 val savedJson = JSONObject(engine.setSettingsJson(json.toString()))
                 if (settings.fofaKey.isBlank()) {
-                    credentials.remove("fofa_key")
+                    credentials.remove(CredentialKeys.FOFA_API_KEY)
                 } else {
-                    credentials.put("fofa_key", settings.fofaKey)
+                    credentials.put(CredentialKeys.FOFA_API_KEY, settings.fofaKey)
                 }
                 if (settings.censysToken.isBlank()) {
-                    credentials.remove("censys_token")
+                    credentials.remove(CredentialKeys.CENSYS_API_KEY)
                 } else {
-                    credentials.put("censys_token", settings.censysToken)
+                    credentials.put(CredentialKeys.CENSYS_API_KEY, settings.censysToken)
                 }
                 val androidPrefs = JSONObject()
                 androidPrefs.put("ipv4Enabled", settings.ipv4Enabled)

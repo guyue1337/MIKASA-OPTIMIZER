@@ -29,7 +29,7 @@ Windows 桌面端、Android 移动端与 iOS（IPA）Cloudflare 多地区 IP 优
 - 地区排名：真实 colo、城市、延迟、下载速度、丢包率，支持排序与复测。
 - 三笠蓝紫深色主题 UI（固定深色，不再提供浅色切换），重做总览参数栏、自绘下拉菜单、统一卡片栅格；扫描任务页补齐 TCP、HTTPS / 真连接延迟、实际下载与稳定性复测阶段显示，独立进度百分比与对齐日志区，高 DPI 字体显示和 2K / 4K 屏幕自动适配。
 - 自动检查更新：Windows、Android 与 iOS 启动后静默比对 GitHub Releases，状态栏提示新版本，设置页支持手动检查、关闭自动检测与打开发布页；Android 支持应用内下载官方 APK 并交给系统安装器，使用 `SHA256SUMS.txt` 校验完整性；iOS 受系统限制不应用内安装 IPA，提供 Releases 入口。
-- iOS 适配：复用 Vue + Tauri 2 界面，提供安全的移动端抽屉导航、刘海/底部安全区适配；结果导出与数据库备份写入系统「文件」App 的「三笠优选」目录；`.github/workflows/ios-build.yml` 可在 macOS runner 上生成未签名或 Apple 签名 IPA。
+- iOS 适配：复用 Vue + Tauri 2 界面，提供安全的移动端抽屉导航、刘海/底部安全区适配；结果导出与数据库备份写入系统「文件」App 的「三笠优选」目录；`.github/workflows/ios-build.yml` 在 GitHub-hosted macOS runner 上生成 IPA，配置完整 Apple 签名 Secrets 后可使用 Tauri 原生签名流程。
 
 ## 下载与安装
 
@@ -38,10 +38,10 @@ Windows 桌面端、Android 移动端与 iOS（IPA）Cloudflare 多地区 IP 优
 - `MIKASA_OPTIMIZER_1.2.0_x64_setup.exe`：Windows 安装版，安装到当前用户目录，不需要管理员权限。
 - `MIKASA_OPTIMIZER_1.2.0_x64_portable.zip`：Windows 便携版，解压后双击 `三笠优选.exe`。
 - `MIKASA_OPTIMIZER_1.2.0_android.apk`：Android 安装包。
-- `MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa`（若已随 Release 提供）：未签名 iOS IPA，需要自行签名或通过签名服务安装。
+- `MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa`：未签名 iOS IPA，需要自行签名或通过签名服务安装。
 - `SHA256SUMS.txt`：全部正式资产的 SHA-256 校验清单。
 
-iOS IPA 通过 GitHub Actions 的 `iOS IPA Build` 工作流构建并下载 artifact：未配置 Apple 签名 Secrets 时输出 `MIKASA_OPTIMIZER_<version>_ios-unsigned.ipa`，配置完整签名 Secrets 后输出 `MIKASA_OPTIMIZER_<version>_ios.ipa`。未签名 IPA 无法直接安装到普通设备，需要自行签名或用 Apple 开发者证书重新分发。
+iOS IPA 通过 GitHub Actions 的 `iOS IPA Build` 工作流构建并下载 artifact。当前仓库未配置 Apple Developer 签名身份，本版本发布与 artifact 为 `MIKASA_OPTIMIZER_<version>_ios-unsigned.ipa`。未签名 IPA 无法直接安装到普通设备，需要自行签名或用 Apple 开发者证书重新分发。工作流已接入 Tauri 2.12 的 `IOS_CERTIFICATE`、`IOS_CERTIFICATE_PASSWORD`、`IOS_MOBILE_PROVISION` 与 `APPLE_DEVELOPMENT_TEAM` 原生签名环境变量，配置完整 Apple Secrets 后可构建签名 IPA（本版本未提供已签名 IPA）。
 
 ## 软件更新
 

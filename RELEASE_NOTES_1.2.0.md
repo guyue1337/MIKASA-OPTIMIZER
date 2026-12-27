@@ -25,9 +25,9 @@
 
 ## 三端与功能完善
 
-- 新增 iOS / iPadOS 适配与 `.github/workflows/ios-build.yml`：GitHub Actions macOS runner 可构建 IPA；未配置 Apple 签名密钥时输出 `MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa`（未签名 IPA 不能直接安装到普通非越狱设备，需要自行签名）；配置完整 Apple Secrets 后可输出签名 IPA。
+- 新增 iOS / iPadOS 适配与 `.github/workflows/ios-build.yml`：GitHub Actions `macos-15`（arm64）runner 已构建并产出 `MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa`。本版本未配置 Apple Developer 签名身份，因此发布的是未签名 IPA；它不能直接安装到普通非越狱设备，需自行签名或用 Apple 开发者证书重签后安装。工作流已接入 Tauri 2.12 原生 Apple Secrets 签名变量，配置完整证书与描述文件后也可产出签名 IPA。
 - Windows、Android、iOS 均支持启动时自动检查 GitHub Releases；Android 可在应用内下载官方 APK 并交给系统安装器，使用 `SHA256SUMS.txt` 校验完整性；iOS 受系统限制提供 Releases 入口。
-- 修复/完善：扫描取消可立即中断在途请求、四阶段进度与百分比显示、日志列对齐、设置校验统一、失败/暂停/取消终态保护、复测后配额重排、Android 设置加载失败保护、来源页面真实状态展示。
+- 修复/完善：扫描取消可立即中断在途请求、四阶段进度与百分比显示、日志列对齐、设置校验统一、失败/暂停/取消终态保护、复测后配额重排、Android 设置加载失败保护、Android FOFA/Censys 凭据键名统一与设置页同步、扫描期间减少 Android 重复结果查询、来源页并发刷新保护与真实状态展示。
 - 正式 Release 安装包（Windows / Android / iOS）内置加密的官方打赏收款码，微信 / 支付宝打赏弹窗可正常显示；公开仓库源码因不包含解密密钥，自行构建时显示占位说明，这是预期的密钥隔离行为。
 
 ## 下载资产
@@ -35,7 +35,7 @@
 - `MIKASA_OPTIMIZER_1.2.0_x64_setup.exe` — Windows 安装版（x64）
 - `MIKASA_OPTIMIZER_1.2.0_x64_portable.zip` — Windows 便携版（x64）
 - `MIKASA_OPTIMIZER_1.2.0_android.apk` — Android 安装包（arm64-v8a / x86_64）
-- `MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa` — iOS 未签名 IPA（如随 Release 提供）
+- `MIKASA_OPTIMIZER_1.2.0_ios-unsigned.ipa` — iOS 未签名 IPA（需自行签名后安装）
 - `SHA256SUMS.txt` — 全部正式资产 SHA-256 校验清单
 
 ## 注意事项
